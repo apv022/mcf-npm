@@ -11,7 +11,7 @@ MCF source directory
   → browser reader and local progress state
 ```
 
-The layers deliberately keep the MCF source format separate from this compiler's reader behavior. The parser and model describe accepted MCF 1.0 input; navigation, scoring presentation, storage, badges, and visual design are implementation choices.
+The layers deliberately keep the MCF source format separate from this compiler's reader behavior. Manifest-first dispatch selects the exact MCF 1.0 or 1.1 contract; navigation, scoring presentation, storage, badges, and visual design remain implementation choices.
 
 ## Repository layout
 
@@ -39,7 +39,11 @@ Important root configuration files are:
 ## Compiler modules
 
 - `src/model.ts` defines the typed course, chapter, lesson, activity, question, option, and validation-diagnostic structures.
-- `src/parser.ts` discovers packages; parses YAML, lesson frontmatter, activity containers, and question fences; preserves declared order; and validates field types, identifiers, answer references, uniqueness, path portability, real-path containment, and asset existence.
+- `src/package.ts` performs version-first dispatch, exposes the general package API, resolves closed package sets, and publishes capabilities.
+- `src/parser.ts` retains the exact MCF 1.0 course parser and compatibility exports.
+- `src/parser11.ts` parses and semantically validates MCF 1.1 packages, lessons, activities, questions, rubrics, completion, assets, and extensions.
+- `src/package-reader.ts` safely opens directory and `.mcf.zip` packages using documented limits.
+- `src/yaml-profile.ts` enforces the restricted YAML 1.2 profile independently of semantic validation.
 - `src/render.ts` converts rich content to HTML. It protects math before Markdown parsing, renders KaTeX, resolves local/remote media, generates controls for each question type, and sanitizes the result.
 - `src/compiler.ts` creates course data, pages, copied assets, reader runtime, CSS, and local KaTeX files. It also maintains the root library catalog and can assemble the same reader into one standalone HTML file.
 - `src/cli.ts` exposes `validate` and `compile`, maps `ValidationError` instances to readable diagnostics, returns nonzero status on failure, and reads its version from `package.json`.
@@ -107,4 +111,4 @@ The `files` whitelist excludes tests, source examples, documentation beyond the 
 - Keep progress-state changes schema-versioned and provide migration or explicit invalidation when stored structures change.
 - Preserve atomic replacement and path-containment checks when changing asset handling.
 - Keep compile-time rendering deterministic; avoid CDNs or runtime dependencies that break offline output.
-- Add official future MCF versions through version-keyed parsing rather than silently extending MCF 1.0 with vendor fields.
+- Add official future MCF versions through manifest-first version-keyed parsing; never reinterpret an older source contract.

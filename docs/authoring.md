@@ -1,5 +1,10 @@
 # Authoring MCF 1.0 courses
 
+This document remains the exact guide for the repository’s MCF 1.0 examples.
+For MCF 1.1 package kinds and syntax, use the canonical adjacent specification
+at `../mcf-spec/spec/MCF.md`; the compiler does not reinterpret this 1.0 syntax
+as 1.1. Both versions can be validated and compiled without conversion.
+
 An MCF course is a portable directory of YAML metadata, `.mcf` lesson files, and optional local assets. The compiler uses the order declared in YAML; directory and filename sorting never determines course order.
 
 ## Package layout
@@ -40,7 +45,7 @@ chapters:
   - source: chapters/getting-started
 ```
 
-Required fields are `mcf`, `id`, `title`, `language`, and a non-empty `chapters` list. This compiler accepts exactly `mcf: '1.0'`. `description`, `authors`, `license`, `version`, and `cover` are optional. A cover may be a validated local path or an HTTP(S) URL.
+Required fields are `mcf`, `id`, `title`, `language`, and a non-empty `chapters` list. For this 1.0 contract, the compiler requires exactly `mcf: '1.0'`. `description`, `authors`, `license`, `version`, and `cover` are optional. A cover may be a validated local path or an HTTP(S) URL.
 
 The course `version` participates in the browser-storage key. Change it when a release should use a fresh progress record instead of reopening state from an older course build.
 

@@ -1,24 +1,50 @@
-# MCF 1.0 conformance checklist
+# Conformance status
 
-This checklist maps the implemented MCF 1.0 source-format requirements to code and verification. Reader UI behavior is intentionally listed separately from source-format conformance.
+The implementation supports MCF 1.0 and 1.1 source contracts, but its capability
+document deliberately does not claim a complete `validator`, `reader`,
+`writer`, or `package-reader` class.
 
-| Requirement                                                                   | Implementation                                         | Validation and tests                                                | Example                              |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------- | ------------------------------------ |
-| Course package, one `manifest.yaml`, `chapters/`, chapter and lesson packages | `src/parser.ts` package discovery                      | `test/validation.test.ts`, `test/parser.test.ts`                    | all valid examples                   |
-| Manifest metadata and ordered chapter sources                                 | `Course` model and `parseCourse`                       | required/type/order tests                                           | showcase manifest uses every field   |
-| Chapter metadata and ordered lesson paths                                     | `Chapter` model and `parseCourse`                      | package/order/missing-path tests                                    | showcase chapter uses every field    |
-| Lesson frontmatter and activity-only body                                     | `parseLessonSource`                                    | frontmatter, boundary, malformed-container tests                    | minimal, showcase, calculus-i        |
-| `notes`, `practice`, `assessment`; all activity fields                        | activity parser and `src/reader/player.ts`             | parser and Playwright behavior tests                                | showcase                             |
-| CommonMark, tables, code, images, links, audio/video, YouTube                 | `src/render.ts`                                        | `test/rich-content.test.ts`, browser media checks                   | rich-content lesson                  |
-| Inline/display LaTeX and fallback                                             | compile-time KaTeX renderer; compiler copies CSS/fonts | rendering and output-structure tests                                | rich-content lesson                  |
-| `mcf-question` and six question types                                         | parser, model, renderer, reader question evaluator     | parser/question/browser tests                                       | questions lesson                     |
-| Common fields, options, answers, tolerance, points, required                  | parser semantic checks and reader scoring              | parser, validation, question, browser tests                         | questions lesson                     |
-| Essay structural completion                                                   | `src/reader/essays.ts`                                 | deterministic word/sentence/keyword unit tests and browser feedback | assessment essay                     |
-| Identifier syntax and scoped uniqueness                                       | parser validators                                      | parser and validation tests                                         | valid and generated invalid fixtures |
-| Forward-slash paths, resolution, real containment, existence                  | parser lexical and real-path checks                    | traversal/missing-file/missing-asset tests                          | invalid fixtures                     |
-| Exact version and declared ordering                                           | parser                                                 | unsupported-version and order tests                                 | all valid examples                   |
-| Actionable diagnostics/nonzero CLI failure                                    | `ValidationError`, `src/cli.ts`                        | validation suite and CLI verification                               | invalid fixtures                     |
+## Executed canonical coverage
 
-## Reader implementation behavior
+- Every package in `mcf-spec/conformance/suite.yaml` under `valid` passes.
+- Every package under `invalid` fails with its required principal diagnostic.
+- Canonical restricted-YAML, question-matrix, and activity-matrix cases execute
+  directly from the adjacent specification repository.
+- Both canonical 1.0 compatibility packages pass under 1.0 rules.
+- Directory and standalone compilation tests cover canonical 1.0 and 1.1
+  minimal courses without source mutation.
 
-The generated reader uses correctness-gated practice, delayed assessment submission/scoring, explicit notes completion, completed-lessons progress, a non-credential badge, and schema-validated JSON progress transfer. `randomize` and `question_pool_size` select and persist a learner-specific question order. Assessment essays must meet completion criteria but contribute neither earned nor possible automatic points. Optional objective questions enter the score only when answered. Assessment completion means a valid submission and remains distinct from pass/fail.
+## Implemented 1.1 surfaces
+
+Version-first dispatch; structured diagnostics; five package kinds; safe
+directory and ZIP package loading with canonical limits; restricted YAML;
+deterministic activity parsing; all nine question shapes; scoring metadata;
+rubrics; completion references; assets and integrity; BCP 47; extensions;
+closed package sets; question-bank references; CLI inspection; and truthful
+capability reporting.
+
+## Remaining conformance gaps
+
+- Validation is separated into YAML/shape and semantic phases in code, but it is
+  not an exhaustive JSON Schema 2020-12 evaluator. Some unknown-field and less
+  common metadata-shape failures can therefore be diagnosed semantically rather
+  than with complete schema parity.
+- The complete diagnostic trigger catalog, relationship/asset/capability
+  data-case files, extension writer round-trip, and all parser-limit probes are
+  not yet automated by this repository.
+- Archive local-header/central-directory name equality and encrypted-entry
+  handling rely partly on `yauzl`; adversarial coverage is canonical-fixture
+  based rather than a separately exhaustive ZIP test matrix.
+- Remote fetching is never performed, even with `--allow-remote`; the option
+  records explicit policy intent for future resolvers.
+- There is no writer/editing API, so optional extensions are preserved in
+  normalized models but writer round-trip conformance is not claimed.
+- The static reader exposes all core content and explicit fallbacks, but manual
+  review, file/URL submission, remote dependency acquisition, rubric grading,
+  and provider runtimes are not implemented.
+- Lesson completion expressions are validated and retained but the browser
+  runtime still uses its existing activity-completion model rather than
+  evaluating every authored expression.
+
+These omissions are why `mcf capabilities` reports concrete features with an
+empty `conformance` list.

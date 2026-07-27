@@ -45,6 +45,24 @@ test('does not replace literal text resembling an internal math placeholder', as
   assert.match(html, new RegExp(literal));
   assert.equal(html.match(/class="katex"/g)?.length, 1);
 });
+test('keeps math-looking code literal while rendering ordinary math', async () => {
+  const course = await parseCourse('examples/showcase'),
+    lesson = course.chapters[0].lessons[0];
+  const html = rich('`$x$`\n\n```js\nconst formula = "$x$";\n```\n\n$x$', lesson, course);
+  assert.match(html, /<code>\$x\$<\/code>/);
+  assert.match(html, /const formula = "\$x\$"/);
+  assert.equal(html.match(/class="katex"/g)?.length, 1);
+});
+test('renders reference and angle-bracket image destinations structurally', async () => {
+  const course = await parseCourse('examples/showcase'),
+    lesson = course.chapters[0].lessons[0];
+  const html = rich(
+    '![Path][asset]\n\n[asset]: ../../../assets/images/path.svg\n\n![Path](<../../../assets/images/path.svg>)',
+    lesson,
+    course,
+  );
+  assert.equal(html.match(/src="\.\.\/assets\/images\/path\.svg"/g)?.length, 2);
+});
 test('sanitizes scripts, event handlers, and unsafe protocols', async () => {
   const course = await parseCourse('examples/showcase'),
     lesson = course.chapters[0].lessons[0],

@@ -20,19 +20,19 @@ async function invalid(root: string, expected: RegExp): Promise<void> {
 test('rejects invalid YAML and missing required manifest fields', async () => {
   const root = await fixture();
   await fs.writeFile(path.join(root, 'manifest.yaml'), 'mcf: [\n');
-  await invalid(root, /Invalid YAML/);
+  await invalid(root, /MCF_YAML_INVALID/);
   const other = await fixture();
   await fs.writeFile(path.join(other, 'manifest.yaml'), 'mcf: "1.0"\n');
   await invalid(other, /Required field "id"/);
 });
-test('rejects unsupported versions and missing package paths', async () => {
+test('dispatches 1.1 and rejects missing package paths', async () => {
   const root = await fixture();
   const manifest = await fs.readFile(path.join(root, 'manifest.yaml'), 'utf8');
   await fs.writeFile(
     path.join(root, 'manifest.yaml'),
     manifest.replace(/mcf:.*\n/, "mcf: '1.1'\n"),
   );
-  await invalid(root, /Unsupported MCF version/);
+  assert.equal((await parseCourse(root)).mcf, '1.1');
   const other = await fixture();
   await fs.rm(path.join(other, 'chapters'), { recursive: true });
   await invalid(other, /chapters\/ directory/);

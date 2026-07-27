@@ -3,6 +3,7 @@ import path from 'node:path';
 import yaml from 'js-yaml';
 import type { Activity, Chapter, Course, Lesson, Question, ValidationIssue } from './model.js';
 import { ValidationError } from './model.js';
+import { isRemoteReference, markdownReferences } from './references.js';
 
 const ID = /^[a-z][a-z0-9._-]*$/;
 const QUESTION_TYPES = new Set([
@@ -16,11 +17,58 @@ const QUESTION_TYPES = new Set([
 const ACTIVITY_TYPES = new Set(['notes', 'practice', 'assessment']);
 type Data = Record<string, unknown>;
 
+const FIELDS = {
+  manifest: new Set([
+    'mcf',
+    'id',
+    'title',
+    'language',
+    'description',
+    'authors',
+    'license',
+    'version',
+    'cover',
+    'chapters',
+  ]),
+  chapterEntry: new Set(['source']),
+  chapter: new Set(['id', 'title', 'description', 'lessons']),
+  lesson: new Set(['id', 'title', 'description', 'authors', 'license']),
+  activity: new Set(['type', 'id', 'title', 'passing_score', 'randomize', 'question_pool_size']),
+  question: new Set([
+    'id',
+    'type',
+    'prompt',
+    'options',
+    'answer',
+    'hint',
+    'explanation',
+    'points',
+    'required',
+    'tolerance',
+    'minimum_words',
+    'minimum_sentences',
+    'keywords',
+    'minimum_keywords',
+  ]),
+  option: new Set(['id', 'text']),
+};
+
 function issue(issues: ValidationIssue[], file: string, message: string) {
-  issues.push({ file, message, severity: 'error' });
+  issues.push({ code: 'MCF_SCHEMA_INVALID', file, message, severity: 'error' });
 }
 function obj(value: unknown): Data {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Data) : {};
+}
+function unknownFields(
+  data: Data,
+  allowed: Set<string>,
+  file: string,
+  issues: ValidationIssue[],
+  label: string,
+) {
+  for (const key of Object.keys(data))
+    if (!allowed.has(key))
+      issue(issues, file, `${label} has unsupported field "${key}" in MCF 1.0.`);
 }
 function text(
   data: Data,
@@ -46,7 +94,9 @@ function optionalText(
   issues: ValidationIssue[],
 ): string | undefined {
   if (data[key] === undefined) return undefined;
-  return text(data, key, file, issues);
+  if (typeof data[key] === 'string') return data[key] as string;
+  issue(issues, file, `Optional field "${key}" must be a string.`);
+  return undefined;
 }
 function strings(
   value: unknown,
@@ -66,8 +116,8 @@ function portablePath(
   file: string,
   issues: ValidationIssue[],
 ): string | undefined {
-  if (ref.includes('\\')) {
-    issue(issues, file, `Path must use forward slashes: ${ref}`);
+  if (!ref || ref.includes('\\') || path.isAbsolute(ref) || /^[A-Za-z]:[\\/]/.test(ref)) {
+    issue(issues, file, `Path must be a non-empty relative path using forward slashes: ${ref}`);
     return;
   }
   const resolved = path.resolve(base, ref);
@@ -77,6 +127,9 @@ function portablePath(
     return;
   }
   return resolved;
+}
+function maskComments(source: string): string {
+  return source.replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\r\n]/g, ' '));
 }
 async function yamlFile(file: string, display: string, issues: ValidationIssue[]): Promise<Data> {
   try {
@@ -99,6 +152,7 @@ function parseQuestion(raw: string, file: string, issues: ValidationIssue[]): Qu
     issue(issues, file, `Invalid mcf-question YAML: ${(error as Error).message}`);
     return;
   }
+  unknownFields(data, FIELDS.question, file, issues, 'Question');
   const id = identifier(data, 'id', file, issues);
   const type = text(data, 'type', file, issues) ?? 'invalid';
   const prompt = text(data, 'prompt', file, issues) ?? '';
@@ -111,6 +165,7 @@ function parseQuestion(raw: string, file: string, issues: ValidationIssue[]): Qu
     else
       options = optionsRaw.map((entry) => {
         const option = obj(entry);
+        unknownFields(option, FIELDS.option, file, issues, `Option in question "${id}"`);
         return {
           id: identifier(option, 'id', file, issues),
           text: text(option, 'text', file, issues) ?? '',
@@ -232,14 +287,21 @@ export function parseLessonSource(
   } catch (error) {
     issue(issues, file, `Invalid frontmatter YAML: ${(error as Error).message}`);
   }
+  unknownFields(front, FIELDS.lesson, file, issues, 'Lesson frontmatter');
   const body = match[2];
+  const discoveryBody = maskComments(body);
   const activities: Activity[] = [];
   const re =
     /:::mcf-activity\s*\r?\n([\s\S]*?)\r?\n:::\s*\r?\n([\s\S]*?)\r?\n:::mcf-end(?:\s*\r?\n|\s*$)/g;
   let cursor = 0;
   let found: RegExpExecArray | null;
-  while ((found = re.exec(body))) {
-    const outside = body
+  while ((found = re.exec(discoveryBody))) {
+    const original = body.slice(found.index, re.lastIndex);
+    const originalFound = original.match(
+      /^:::mcf-activity\s*\r?\n([\s\S]*?)\r?\n:::\s*\r?\n([\s\S]*?)\r?\n:::mcf-end(?:\s*\r?\n|\s*$)/,
+    );
+    if (!originalFound) continue;
+    const outside = discoveryBody
       .slice(cursor, found.index)
       .replace(/<!--[\s\S]*?-->/g, '')
       .trim();
@@ -248,10 +310,11 @@ export function parseLessonSource(
     cursor = re.lastIndex;
     let meta: Data = {};
     try {
-      meta = obj(yaml.load(found[1]));
+      meta = obj(yaml.load(originalFound[1]));
     } catch (error) {
       issue(issues, file, `Invalid activity YAML: ${(error as Error).message}`);
     }
+    unknownFields(meta, FIELDS.activity, file, issues, 'Activity');
     const id = identifier(meta, 'id', file, issues);
     const type = text(meta, 'type', file, issues) ?? 'invalid';
     if (!ACTIVITY_TYPES.has(type))
@@ -278,7 +341,7 @@ export function parseLessonSource(
     )
       issue(issues, file, `Activity "${id}" has invalid question_pool_size.`);
     const questions: Question[] = [];
-    const content = found[2].replace(
+    const content = originalFound[2].replace(
       /```mcf-question\s*\r?\n([\s\S]*?)\r?\n```/g,
       (_all, raw: string) => {
         const q = parseQuestion(raw, file, issues);
@@ -303,12 +366,7 @@ export function parseLessonSource(
       questions,
     });
   }
-  if (
-    body
-      .slice(cursor)
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .trim()
-  )
+  if (discoveryBody.slice(cursor).trim())
     issue(issues, file, 'Unclosed activity container or content outside an activity.');
   if (!activities.length) issue(issues, file, 'Lesson must contain at least one activity.');
   const activityIds = activities.map((activity) => activity.id);
@@ -329,7 +387,7 @@ export function parseLessonSource(
     activities,
   };
 }
-export async function parseCourse(input: string): Promise<Course> {
+export async function parseCourse10(input: string): Promise<Course> {
   const root = path.resolve(input);
   const issues: ValidationIssue[] = [];
   const manifestPath = path.join(root, 'manifest.yaml');
@@ -337,10 +395,16 @@ export async function parseCourse(input: string): Promise<Course> {
     if (!(await fs.stat(root)).isDirectory()) throw new Error();
   } catch {
     throw new ValidationError([
-      { file: input, message: 'Course directory does not exist.', severity: 'error' },
+      {
+        code: 'MCF_PACKAGE_ENTRY_MISSING',
+        file: input,
+        message: 'Course directory does not exist.',
+        severity: 'error',
+      },
     ]);
   }
   const manifest = await yamlFile(manifestPath, 'manifest.yaml', issues);
+  unknownFields(manifest, FIELDS.manifest, 'manifest.yaml', issues, 'Manifest');
   if (manifest.mcf !== '1.0')
     issue(
       issues,
@@ -359,20 +423,33 @@ export async function parseCourse(input: string): Promise<Course> {
     issue(issues, 'manifest.yaml', 'Field "chapters" must be a non-empty ordered list.');
   else
     for (const entry of chapterRefs) {
-      const source = obj(entry).source;
+      const chapterEntry = obj(entry);
+      unknownFields(
+        chapterEntry,
+        FIELDS.chapterEntry,
+        'manifest.yaml',
+        issues,
+        'Chapter declaration',
+      );
+      const source = chapterEntry.source;
       if (typeof source !== 'string') {
         issue(issues, 'manifest.yaml', 'Each chapter entry must contain source.');
         continue;
       }
       const chapterDir = portablePath(root, root, source, 'manifest.yaml', issues);
       if (!chapterDir) continue;
+      const chapterRelative = path.relative(chaptersDir, chapterDir);
       if (
-        !path.relative(chaptersDir, chapterDir) ||
-        path.relative(chaptersDir, chapterDir).startsWith('..')
-      ) {
-        if (chapterDir !== chaptersDir)
-          issue(issues, 'manifest.yaml', `Chapter source must be under chapters/: ${source}`);
-      }
+        !source.startsWith('chapters/') ||
+        !chapterRelative ||
+        chapterRelative.startsWith('..') ||
+        path.isAbsolute(chapterRelative)
+      )
+        issue(
+          issues,
+          'manifest.yaml',
+          `Chapter source must identify a directory under chapters/: ${source}`,
+        );
       try {
         if (!(await fs.stat(chapterDir)).isDirectory()) throw new Error();
         if (!(await isReallyContained(root, chapterDir))) {
@@ -385,12 +462,14 @@ export async function parseCourse(input: string): Promise<Course> {
       }
       const display = `${source}/chapter.yaml`;
       const data = await yamlFile(path.join(chapterDir, 'chapter.yaml'), display, issues);
+      unknownFields(data, FIELDS.chapter, display, issues, 'Chapter');
       try {
         if (!(await fs.stat(path.join(chapterDir, 'lessons'))).isDirectory()) throw new Error();
       } catch {
         issue(issues, display, 'Required lessons/ directory does not exist.');
       }
       const lessons: Lesson[] = [];
+      const lessonSources = new Map<string, string>();
       const refs = data.lessons;
       if (!Array.isArray(refs) || !refs.length)
         issue(issues, display, 'Field "lessons" must be a non-empty ordered list.');
@@ -402,13 +481,32 @@ export async function parseCourse(input: string): Promise<Course> {
           }
           const lessonPath = portablePath(root, chapterDir, ref, display, issues);
           if (!lessonPath) continue;
-          if (path.extname(lessonPath) !== '.mcf')
-            issue(issues, display, `Lesson must use .mcf extension: ${ref}`);
+          const lessonsDir = path.join(chapterDir, 'lessons');
+          const lessonRelative = path.relative(lessonsDir, lessonPath);
+          if (
+            !ref.startsWith('lessons/') ||
+            !lessonRelative ||
+            lessonRelative.startsWith('..') ||
+            path.isAbsolute(lessonRelative) ||
+            path.extname(lessonPath) !== '.mcf'
+          )
+            issue(issues, display, `Lesson must be a .mcf file under lessons/: ${ref}`);
           try {
             if (!(await isReallyContained(root, lessonPath))) {
               issue(issues, display, `Lesson path escapes the course root: ${ref}`);
               continue;
             }
+            const realLessonPath = await fs.realpath(lessonPath);
+            const previous = lessonSources.get(realLessonPath);
+            if (previous) {
+              issue(
+                issues,
+                display,
+                `Duplicate lesson declaration "${ref}" resolves to the same file as "${previous}".`,
+              );
+              continue;
+            }
+            lessonSources.set(realLessonPath, ref);
             lessons.push(
               parseLessonSource(
                 await fs.readFile(lessonPath, 'utf8'),
@@ -445,6 +543,7 @@ export async function parseCourse(input: string): Promise<Course> {
     );
   const course: Course = {
     mcf: '1.0',
+    kind: 'course',
     id: identifier(manifest, 'id', 'manifest.yaml', issues),
     title: text(manifest, 'title', 'manifest.yaml', issues) ?? '',
     language: text(manifest, 'language', 'manifest.yaml', issues) ?? '',
@@ -455,15 +554,18 @@ export async function parseCourse(input: string): Promise<Course> {
     cover: optionalText(manifest, 'cover', 'manifest.yaml', issues),
     root,
     chapters,
+    diagnostics: [],
+    sourceType: 'directory',
   };
   const checkReference = async (ref: string, lesson?: Lesson) => {
     const display = lesson?.source ?? 'manifest.yaml';
-    if (/^youtube:/i.test(ref)) {
-      if (!/^youtube:[A-Za-z0-9_-]+$/.test(ref))
-        issue(issues, display, `Invalid YouTube provider reference: ${ref}`);
-      return;
-    }
-    if (/^https?:/i.test(ref)) {
+    if (isRemoteReference(ref)) {
+      if (/^youtube:/i.test(ref)) {
+        if (!/^youtube:[A-Za-z0-9_-]+$/.test(ref))
+          issue(issues, display, `Invalid YouTube provider reference: ${ref}`);
+        return;
+      }
+      if (/^(?:mailto:|#)/i.test(ref)) return;
       try {
         const url = new URL(ref);
         if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) throw new Error();
@@ -472,7 +574,6 @@ export async function parseCourse(input: string): Promise<Course> {
       }
       return;
     }
-    if (/^(?:mailto:|#)/i.test(ref)) return;
     const base = lesson ? path.dirname(path.join(root, lesson.source)) : root;
     const resolved = portablePath(root, base, ref, display, issues);
     if (!resolved) return;
@@ -497,12 +598,11 @@ export async function parseCourse(input: string): Promise<Course> {
       ]),
     ]);
     for (const content of richFields) {
-      const refs = [
-        ...content.matchAll(/!?\[[^\]]*\]\(([^\s)]+)|@\[(?:audio|video)\]\(([^\s)]+)/g),
-      ].map((match) => match[1] ?? match[2]);
-      for (const ref of refs) await checkReference(ref, lesson);
+      for (const { href } of markdownReferences(content)) await checkReference(href, lesson);
     }
   }
   if (issues.some((x) => x.severity === 'error')) throw new ValidationError(issues);
   return course;
 }
+
+export { parseCourse } from './package.js';

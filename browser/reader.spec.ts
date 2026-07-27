@@ -45,20 +45,22 @@ test('practice retries and assessment submission are distinct', async ({ page })
   await assessment.locator('[data-id="number"] input').fill('0');
   await assessment.locator('[data-id="words"] input').fill('wrong');
   await assessment.getByRole('button', { name: 'Submit assessment' }).click();
-  await expect(assessment.locator('.assessment-result')).toContainText('Not passed');
-  await expect(assessment).toHaveClass(/complete/);
+  await expect(assessment.locator('.assessment-result')).toContainText(
+    'Provisional automatic score',
+  );
+  await expect(assessment.locator('.assessment-result')).toContainText('Manual review pending');
+  await expect(assessment).not.toHaveClass(/complete/);
   await assessment.locator('[data-id="number"] input').fill('42');
   await assessment.locator('[data-id="words"] input').fill('mcf');
   await assessment.getByRole('button', { name: 'Submit assessment' }).click();
-  await expect(assessment.locator('.assessment-result')).toContainText('Passed');
-  await expect(assessment.locator('.assessment-result')).toContainText(
-    'Essays are completion-checked',
-  );
-  await expect(page.locator('[data-progress]').first()).toContainText('50%');
+  await expect(assessment.locator('.assessment-result')).toContainText('100%');
+  await expect(assessment).not.toHaveClass(/complete/);
+  await expect(assessment.locator('.assessment-result')).toContainText('Manual review pending');
+  await expect(page.locator('[data-progress]').first()).toContainText('0%');
   await page.goto(lessonUrl('rich-content'));
   await page.getByRole('button', { name: 'Mark notes complete' }).click();
-  await expect(page.locator('[data-progress]').first()).toContainText('100%');
-  await expect(page.locator('.badge')).toBeVisible();
+  await expect(page.locator('[data-progress]').first()).toContainText('50%');
+  await expect(page.locator('.badge')).toBeHidden();
 });
 
 test('progress export and validated import restore state', async ({ page }) => {

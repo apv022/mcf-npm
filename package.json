@@ -1,7 +1,7 @@
 {
   "name": "mcf-npm",
-  "version": "1.0.0",
-  "description": "Reference Node.js compiler for MCF 1.0 courses",
+  "version": "1.1.0",
+  "description": "Validator and static course compiler for MCF 1.0 and MCF 1.1",
   "type": "module",
   "main": "./dist/src/compiler.js",
   "types": "./dist/src/compiler.d.ts",
@@ -18,6 +18,10 @@
       "types": "./dist/src/parser.d.ts",
       "import": "./dist/src/parser.js"
     },
+    "./package": {
+      "types": "./dist/src/package.d.ts",
+      "import": "./dist/src/package.js"
+    },
     "./render": {
       "types": "./dist/src/render.d.ts",
       "import": "./dist/src/render.js"
@@ -31,6 +35,8 @@
     "dist/src/*.js",
     "dist/src/*.d.ts",
     "dist/reader",
+    "docs",
+    "CHANGELOG.md",
     "README.md",
     "LICENSE"
   ],
@@ -39,7 +45,8 @@
     "build": "npm run clean && tsc && node scripts/build-reader.mjs",
     "mcf": "node dist/src/cli.js",
     "test": "npm run build && node --test dist/test/*.test.js",
-    "test:browser": "npm run build && node dist/src/cli.js compile examples/showcase --output .browser-courses && playwright test",
+    "test:browser": "npm run build && node scripts/prepare-browser.mjs && playwright test",
+    "sync:python-reader": "npm run build && node scripts/sync-python-reader.mjs",
     "lint": "eslint src test browser scripts playwright.config.ts --max-warnings=0",
     "format:check": "prettier --check .",
     "compile:examples": "npm run build && node dist/src/cli.js compile examples/minimal --output courses && node dist/src/cli.js compile examples/calculus-i --output courses && node dist/src/cli.js compile examples/showcase --output courses",
@@ -65,19 +72,23 @@
     "url": "https://github.com/apv022/mcf-npm/issues"
   },
   "dependencies": {
+    "bcp-47": "^2.1.1",
     "commander": "^14.0.0",
     "js-yaml": "^4.1.0",
     "katex": "^0.16.22",
     "marked": "^16.1.1",
-    "sanitize-html": "^2.17.0"
+    "sanitize-html": "^2.17.0",
+    "yaml": "^2.9.0",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",
     "@types/katex": "^0.16.7",
     "@types/node": "^24.0.13",
     "@types/sanitize-html": "^2.16.0",
-    "eslint": "^9.31.0",
+    "@types/yauzl": "^3.4.0",
     "esbuild": "^0.25.6",
+    "eslint": "^9.31.0",
     "playwright": "^1.54.1",
     "prettier": "^3.6.2",
     "typescript": "^5.8.3",
