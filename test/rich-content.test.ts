@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import test from 'node:test';
+import { parse as parseYaml } from 'yaml';
 import { parseCourse } from '../src/parser.js';
 import { rich, youtubeVideoId } from '../src/render.js';
 
@@ -37,6 +40,44 @@ test('preserves derivative notation while rendering math through Markdown', asyn
   assert.match(html, /class="katex"/);
   assert.doesNotMatch(html, /&#39;|katex-error/);
 });
+test('renders the canonical MCF 1.1 TeX cases without Markdown corruption', async () => {
+  const course = await parseCourse('examples/showcase');
+  const lesson = course.chapters[0].lessons[0];
+  const cases = (
+    parseYaml(
+      await fs.readFile(path.resolve('../mcf-spec/conformance/rich-content-cases.yaml'), 'utf8'),
+    ) as { cases: Array<{ id: string; source: string; field: string; expected: string }> }
+  ).cases;
+  for (const item of cases) {
+    const decoded = parseYaml(item.source)[item.field];
+    const html = rich(decoded, lesson, course);
+    assert.match(html, /class="katex/);
+    assert.equal(decoded, item.expected, item.id);
+  }
+  const prose = rich(
+    'Percent means “out of 100.” Convert by dividing by 100:\n$37\\%=0.37$. A decimal percent such as $0.5\\%$ is $0.005$,\nand $125\\%=1.25$.',
+    lesson,
+    course,
+  );
+  assert.match(prose, /Convert by dividing by 100:/);
+  assert.match(prose, /and/);
+  assert.equal((prose.match(/class="katex"/g) ?? []).length, 4);
+});
+test('does not repair YAML-decoded TeX and supports valid scalar forms', async () => {
+  const course = await parseCourse('examples/showcase');
+  const lesson = course.chapters[0].lessons[0];
+  const validSingle = parseYaml("explanation: '$12\\times 12 = 144$.'").explanation;
+  const validDouble = parseYaml('explanation: "$12\\\\times 12 = 144$."').explanation;
+  const display = parseYaml('explanation: |-\n  $$\n  \\sqrt{x^2}=|x|\n  $$').explanation;
+  const bad = parseYaml('explanation: "$12\\times 12 = 144$."').explanation;
+  assert.equal(validSingle, '$12\\times 12 = 144$.');
+  assert.equal(validDouble, '$12\\times 12 = 144$.');
+  assert.equal(display, '$$\n\\sqrt{x^2}=|x|\n$$');
+  assert.equal(bad, '$12\times 12 = 144$.');
+  assert.match(rich(validSingle, lesson, course), /class="katex/);
+  assert.match(rich(display, lesson, course), /katex-display/);
+  assert.doesNotMatch(rich(bad, lesson, course), /<mo>×<\/mo>/);
+});
 test('does not replace literal text resembling an internal math placeholder', async () => {
   const course = await parseCourse('examples/showcase'),
     lesson = course.chapters[0].lessons[0],
@@ -72,6 +113,17 @@ test('sanitizes scripts, event handlers, and unsafe protocols', async () => {
       course,
     );
   assert.doesNotMatch(html, /<script|onerror|javascript:/i);
+});
+test('keeps KaTeX output while rejecting authored SVG, styles, and trust commands', async () => {
+  const course = await parseCourse('examples/showcase');
+  const lesson = course.chapters[0].lessons[0];
+  const html = rich(
+    '<svg><path d="M0 0"></path></svg><span style="color:red">bad</span> $\\href{javascript:alert(1)}{x}$',
+    lesson,
+    course,
+  );
+  assert.doesNotMatch(html, /<svg|<path|style="color:red"|href="javascript:/i);
+  assert.match(html, /class="katex/);
 });
 test('normalizes supported YouTube references for iframe embeds', () => {
   assert.equal(youtubeVideoId('youtube:Dw_tGRblTXk'), 'Dw_tGRblTXk');

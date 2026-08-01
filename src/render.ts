@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { marked, Renderer, type Token } from 'marked';
+import { randomUUID } from 'node:crypto';
+import { marked, Renderer } from 'marked';
 import sanitizeHtml from 'sanitize-html';
 import katex from 'katex';
 import type { Course, Lesson, Question } from './model.js';
@@ -52,31 +53,107 @@ export function youtubeVideoId(source: string): string | undefined {
   }
   return undefined;
 }
-function math(source: string, renderer: Renderer): string {
+type MathExpression = { source: string; displayMode: boolean };
+
+function closingDelimiter(source: string, start: number, delimiter: string): number {
+  for (let index = start; index <= source.length - delimiter.length; index++) {
+    if (source.startsWith(delimiter, index)) {
+      let backslashes = 0;
+      for (let cursor = index - 1; cursor >= 0 && source[cursor] === '\\'; cursor--) backslashes++;
+      if (backslashes % 2 === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function fenceAt(source: string, index: number): { end: number } | undefined {
+  if (index > 0 && source[index - 1] !== '\n') return undefined;
+  const line = source.slice(index).match(/^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n|$)/);
+  if (!line) return undefined;
+  const marker = line[1][0];
+  const length = line[1].length;
+  let cursor = index + line[0].length;
+  const closing = new RegExp(`^ {0,3}${marker}{${length},}[ \\t]*(?:\\n|$)`);
+  while (cursor <= source.length) {
+    const end = source.indexOf('\n', cursor);
+    const lineEnd = end < 0 ? source.length : end + 1;
+    if (closing.test(source.slice(cursor, lineEnd))) return { end: lineEnd };
+    if (end < 0) break;
+    cursor = lineEnd;
+  }
+  return { end: source.length };
+}
+
+/** Protect math before Markdown sees it, while leaving code spans and fences untouched. */
+function protectMath(source: string): {
+  source: string;
+  expressions: MathExpression[];
+  tokenPrefix: string;
+} {
   const expressions: Array<{ source: string; displayMode: boolean }> = [];
-  let tokenPrefix = 'MCFMATHPLACEHOLDER';
-  while (source.includes(tokenPrefix)) tokenPrefix += '_';
+  const tokenPrefix = `MCF_MATH_${randomUUID().replaceAll('-', '')}_`;
   const placeholder = (value: string, displayMode: boolean) => {
     const index = expressions.push({ source: value, displayMode }) - 1;
     return `${tokenPrefix}${index}END`;
   };
-  const tokens = marked.lexer(source, { async: false, gfm: true });
-  marked.walkTokens(tokens, (token: Token) => {
-    if (token.type !== 'text') return;
-    token.text = token.text
-      .replace(/\$\$([\s\S]*?)\$\$/g, (_match: string, value: string) =>
-        placeholder(value.trim(), true),
-      )
-      .replace(/(?<!\\)\$([^\n$]+)\$/g, (_match: string, value: string) =>
-        placeholder(value, false),
-      );
-  });
+  let output = '';
+  let index = 0;
+  while (index < source.length) {
+    const fence = fenceAt(source, index);
+    if (fence) {
+      output += source.slice(index, fence.end);
+      index = fence.end;
+      continue;
+    }
+    if (source[index] === '`') {
+      const run = source.slice(index).match(/^`+/)![0];
+      const end = source.indexOf(run, index + run.length);
+      if (end >= 0) {
+        const finish = end + run.length;
+        output += source.slice(index, finish);
+        index = finish;
+        continue;
+      }
+    }
+    if (source[index] !== '$' || (index > 0 && source[index - 1] === '\\')) {
+      output += source[index++];
+      continue;
+    }
+    const display = source.startsWith('$$', index);
+    const delimiter = display ? '$$' : '$';
+    const end = closingDelimiter(source, index + delimiter.length, delimiter);
+    if (end < 0 || (!display && source.slice(index + 1, end).includes('\n'))) {
+      output += source[index++];
+      continue;
+    }
+    output += placeholder(source.slice(index + delimiter.length, end), display);
+    index = end + delimiter.length;
+  }
+  return { source: output, expressions, tokenPrefix };
+}
+
+function math(
+  source: string,
+  renderer: Renderer,
+): { rendered: string; expressions: MathExpression[]; tokenPrefix: string } {
+  const protectedMath = protectMath(source);
+  const tokens = marked.lexer(protectedMath.source, { async: false, gfm: true });
   const rendered = marked.parser(tokens, { renderer, gfm: true });
+  return {
+    rendered,
+    expressions: protectedMath.expressions,
+    tokenPrefix: protectedMath.tokenPrefix,
+  };
+}
+
+function restoreMath(rendered: string, expressions: MathExpression[], tokenPrefix: string): string {
   return rendered.replace(new RegExp(`${tokenPrefix}(\\d+)END`, 'g'), (_match, index: string) => {
     const expression = expressions[Number(index)];
     return katex.renderToString(expression.source, {
       displayMode: expression.displayMode,
       throwOnError: false,
+      trust: false,
+      output: 'htmlAndMathml',
     });
   });
 }
@@ -106,8 +183,8 @@ export function rich(
       : safeUrl(localUrl(href, lesson, course, resolveAsset));
     return `<a href="${escape(url)}"${title ? ` title="${escape(title)}"` : ''}>${renderer.parser.parseInline(tokens)}</a>`;
   };
-  const rendered = math(input, renderer);
-  return sanitizeHtml(rendered, {
+  const mathResult = math(input, renderer);
+  const sanitized = sanitizeHtml(mathResult.rendered, {
     allowedTags: sanitizeHtml.defaults.allowedTags.concat([
       'img',
       'audio',
@@ -128,14 +205,14 @@ export function rich(
     ]),
     allowedAttributes: {
       ...sanitizeHtml.defaults.allowedAttributes,
-      '*': ['class', 'data-mcf-question'],
+      '*': ['data-mcf-question'],
       img: ['src', 'alt', 'title', 'loading'],
       audio: ['src', 'controls', 'preload'],
       video: ['src', 'controls', 'preload'],
       iframe: ['src', 'title', 'loading', 'referrerpolicy', 'allow', 'allowfullscreen'],
       a: ['href', 'target', 'rel', 'class'],
       code: ['class'],
-      span: ['class', 'style', 'aria-hidden'],
+      span: ['class', 'aria-hidden'],
       div: ['class', 'data-mcf-question'],
     },
     allowedSchemes: ['http', 'https', 'mailto'],
@@ -150,6 +227,7 @@ export function rich(
     },
     allowProtocolRelative: false,
   });
+  return restoreMath(sanitized, mathResult.expressions, mathResult.tokenPrefix);
 }
 function questionHtml(
   question: Question,
@@ -205,23 +283,23 @@ function questionHtml(
   ${question.explanation ? `<div class="explanation hidden">${rich(question.explanation, lesson, course, resolveAsset)}</div>` : ''}
   ${question.evaluation === 'manual' ? '<p class="evaluation-fallback">This response requires manual evaluation. The static reader saves the response but does not assign correctness.</p>' : ''}
   ${question.evaluation === 'ungraded' ? '<p class="evaluation-fallback">This ungraded response is saved without correctness evaluation.</p>' : ''}
-  ${rubric ? rubricHtml(rubric) : ''}
+  ${rubric ? rubricHtml(rubric, lesson, course, resolveAsset) : ''}
 </section>`;
 }
-function rubricHtml(rubric: NonNullable<Course['rubrics']>[number]): string {
-  return `<section class="rubric" aria-labelledby="rubric-${escape(rubric.id)}"><h3 id="rubric-${escape(rubric.id)}">${escape(rubric.title)}</h3>${rubric.description ? `<p>${richTextOnly(rubric.description)}</p>` : ''}<table><thead><tr><th>Criterion</th><th>Levels</th></tr></thead><tbody>${rubric.criteria
+function rubricHtml(
+  rubric: NonNullable<Course['rubrics']>[number],
+  lesson: Lesson,
+  course: Course,
+  resolveAsset?: AssetUrlResolver,
+): string {
+  return `<section class="rubric" aria-labelledby="rubric-${escape(rubric.id)}"><h3 id="rubric-${escape(rubric.id)}">${escape(rubric.title)}</h3>${rubric.description ? rich(rubric.description, lesson, course, resolveAsset) : ''}<table><thead><tr><th>Criterion</th><th>Levels</th></tr></thead><tbody>${rubric.criteria
     .map(
       (criterion) =>
-        `<tr><th scope="row">${richTextOnly(criterion.description)}</th><td><ul>${criterion.levels.map((level) => `<li>${richTextOnly(level.description)} — ${escape(level.points)} points</li>`).join('')}</ul></td></tr>`,
+        `<tr><th scope="row">${rich(criterion.description, lesson, course, resolveAsset)}</th><td><ul>${criterion.levels.map((level) => `<li>${rich(level.description, lesson, course, resolveAsset)} — ${escape(level.points)} points</li>`).join('')}</ul></td></tr>`,
     )
     .join(
       '',
     )}</tbody></table><p>Review against this rubric is required; the static reader does not grade it.</p></section>`;
-}
-function richTextOnly(value: string): string {
-  return sanitizeHtml(marked.parse(value) as string, {
-    allowedTags: ['p', 'strong', 'em', 'code', 'ul', 'ol', 'li', 'br'],
-  });
 }
 function assignmentHtml(
   activity: Course['chapters'][number]['lessons'][number]['activities'][number],
@@ -243,7 +321,7 @@ function assignmentHtml(
           : `<label>Choose local file metadata<input type="file" data-assignment-files ${submission.maximum_files !== 1 ? 'multiple' : ''}${submission.accepted_media_types?.length ? ` accept="${escape(submission.accepted_media_types.join(','))}"` : ''}></label>`,
     )
     .join('');
-  return `<section class="assignment-ui"><h3>Submission requirements</h3><dl><dt>Modes</dt><dd>${submission.modes.map(escape).join(', ')}</dd>${submission.minimum_files !== undefined ? `<dt>Minimum files</dt><dd>${submission.minimum_files}</dd>` : ''}${submission.maximum_files !== undefined ? `<dt>Maximum files</dt><dd>${submission.maximum_files}</dd>` : ''}${submission.accepted_media_types?.length ? `<dt>Accepted media types</dt><dd>${submission.accepted_media_types.map(escape).join(', ')}</dd>` : ''}${submission.maximum_file_size !== undefined ? `<dt>Maximum file size</dt><dd>${submission.maximum_file_size.toLocaleString('en')} bytes</dd>` : ''}<dt>Evaluation</dt><dd>${escape(activity.evaluation ?? 'manual')}</dd></dl>${modeControls}<button type="button" class="assignment-submit">Submit locally</button><p class="assignment-result" aria-live="polite"></p><p>Text and URL responses can be stored in this browser. File names remain available only for this browser session. Persistent upload and instructor delivery require a host platform.</p>${rubric ? rubricHtml(rubric) : ''}</section>`;
+  return `<section class="assignment-ui"><h3>Submission requirements</h3><dl><dt>Modes</dt><dd>${submission.modes.map(escape).join(', ')}</dd>${submission.minimum_files !== undefined ? `<dt>Minimum files</dt><dd>${submission.minimum_files}</dd>` : ''}${submission.maximum_files !== undefined ? `<dt>Maximum files</dt><dd>${submission.maximum_files}</dd>` : ''}${submission.accepted_media_types?.length ? `<dt>Accepted media types</dt><dd>${submission.accepted_media_types.map(escape).join(', ')}</dd>` : ''}${submission.maximum_file_size !== undefined ? `<dt>Maximum file size</dt><dd>${submission.maximum_file_size.toLocaleString('en')} bytes</dd>` : ''}<dt>Evaluation</dt><dd>${escape(activity.evaluation ?? 'manual')}</dd></dl>${modeControls}<button type="button" class="assignment-submit">Submit locally</button><p class="assignment-result" aria-live="polite"></p><p>Text and URL responses can be stored in this browser. File names remain available only for this browser session. Persistent upload and instructor delivery require a host platform.</p>${rubric ? rubricHtml(rubric, lesson, course) : ''}</section>`;
 }
 export function lessonBody(
   lesson: Lesson,
