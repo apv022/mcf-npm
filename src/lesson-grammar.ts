@@ -22,8 +22,7 @@ export interface RawLesson {
   frontmatter: string;
   activities: RawActivity[];
 }
-export type GrammarFault =
-  'frontmatter' | 'outside' | 'header' | 'unterminated' | 'nested' | 'empty';
+export type GrammarFault = 'frontmatter' | 'outside' | 'unterminated' | 'nested' | 'empty';
 export type ReportGrammarFault = (fault: GrammarFault, message: string, line: number) => void;
 
 export interface GrammarOptions {

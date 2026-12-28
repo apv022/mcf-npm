@@ -137,7 +137,8 @@ function schemaCode(error: SchemaError, base: string, value: unknown): string {
   }
   if (error.keyword === 'propertyNames' && inner === 'extensions')
     return 'MCF_EXTENSION_NAME_INVALID';
-  if (inner === 'id') return 'MCF_ID_INVALID';
+  if (inner === 'id' && !(error.keyword === 'type' && error.path[0] === 'answer'))
+    return 'MCF_ID_INVALID';
   if (inner === 'language') return 'MCF_LANGUAGE_INVALID';
   if (error.keyword === 'pattern' && typeof value === 'string') {
     const key = error.path.filter((part) => typeof part === 'string').at(-1);
@@ -421,10 +422,9 @@ function completionRules(
 const GRAMMAR_CODES: Record<GrammarFault, string> = {
   frontmatter: 'MCF_LESSON_FRONTMATTER_INVALID',
   outside: 'MCF_LESSON_CONTENT_OUTSIDE_ACTIVITY',
-  header: 'MCF_ACTIVITY_HEADER_INVALID',
   unterminated: 'MCF_ACTIVITY_UNTERMINATED',
   nested: 'MCF_ACTIVITY_NESTED',
-  empty: 'MCF_LESSON_FRONTMATTER_INVALID',
+  empty: 'MCF_SCHEMA_INVALID',
 };
 const FENCES_11 = new Set(['mcf-question', 'mcf-question-ref']);
 const FENCES_12 = new Set([...FENCES_11, 'mcf-figure', 'mcf-steps']);
@@ -722,7 +722,7 @@ export async function parsePackage11(
   const file = 'manifest.yaml';
   const to: Reporter = { ctx, file, yaml };
   const manifest = object(yaml.value)!;
-  const kind = (manifest.kind ?? 'course') as PackageKind;
+  const kind = (Object.hasOwn(manifest, 'kind') ? manifest.kind : 'course') as PackageKind;
   if (!KINDS.includes(kind)) {
     report(to, 'MCF_PACKAGE_KIND_UNSUPPORTED', `Unsupported package kind "${String(kind)}".`, [
       'kind',

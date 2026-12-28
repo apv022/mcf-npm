@@ -17,9 +17,22 @@ export function markdownReferences(source: string): MarkdownReference[] {
   const tokens = marked.lexer(protectMath(source).source, { async: false });
   marked.walkTokens(tokens, (token: Token) => {
     if (token.type === 'link' || token.type === 'image')
-      references.push({ kind: token.type, href: token.href });
+      references.push({ kind: token.type, href: decodeReferences(token.href) });
   });
   return references;
+}
+
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+/** Character references in a link target; Marked leaves them as they are written. */
+export function decodeReferences(target: string): string {
+  return target.replace(
+    /&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|(\w+));/g,
+    (all, dec, hex, name) => {
+      if (name) return NAMED[name] ?? all;
+      const code = dec ? Number(dec) : parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    },
+  );
 }
 
 export function isRemoteReference(reference: string): boolean {
@@ -28,7 +41,6 @@ export function isRemoteReference(reference: string): boolean {
 /** Schemes that Section 22 calls active or that reach outside the package. */
 export function isUnsafeReference(reference: string): boolean {
   // Browsers ignore these characters inside a scheme.
-  // eslint-disable-next-line no-control-regex
   return /^(?:javascript|vbscript|data|file|blob):/i.test(reference.replace(/[\0-\x20]/g, ''));
 }
 

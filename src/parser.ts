@@ -1,9 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import yaml from 'js-yaml';
+import { readLesson, type GrammarFault } from './lesson-grammar.js';
 import type { Activity, Chapter, Course, Lesson, Question, ValidationIssue } from './model.js';
 import { ValidationError } from './model.js';
-import { isRemoteReference, markdownReferences } from './references.js';
+import {
+  isRemoteReference,
+  isUnsafeReference,
+  localTarget,
+  markdownReferences,
+} from './references.js';
 
 const ID = /^[a-z][a-z0-9._-]*$/;
 const QUESTION_TYPES = new Set([
@@ -53,9 +59,25 @@ const FIELDS = {
   option: new Set(['id', 'text']),
 };
 
-function issue(issues: ValidationIssue[], file: string, message: string) {
-  issues.push({ code: 'MCF_SCHEMA_INVALID', file, message, severity: 'error' });
+function issue(
+  issues: ValidationIssue[],
+  file: string,
+  message: string,
+  code = 'MCF_SCHEMA_INVALID',
+  line?: number,
+) {
+  issues.push({
+    code,
+    file,
+    message,
+    severity: 'error',
+    ...(line === undefined ? {} : { location: { line } }),
+  });
 }
+/** YAML 1.2 core schema: an unquoted date is a string. */
+const load = (source: string) => yaml.load(source, { schema: yaml.CORE_SCHEMA });
+const yamlCode = (error: unknown, code: string) =>
+  /duplicated mapping key/.test((error as Error).message) ? 'MCF_YAML_DUPLICATE_KEY' : code;
 function obj(value: unknown): Data {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Data) : {};
 }
@@ -65,26 +87,28 @@ function unknownFields(
   file: string,
   issues: ValidationIssue[],
   label: string,
+  code?: string,
 ) {
   for (const key of Object.keys(data))
     if (!allowed.has(key))
-      issue(issues, file, `${label} has unsupported field "${key}" in MCF 1.0.`);
+      issue(issues, file, `${label} has unsupported field "${key}" in MCF 1.0.`, code);
 }
 function text(
   data: Data,
   key: string,
   file: string,
   issues: ValidationIssue[],
-  required = true,
+  code?: string,
 ): string | undefined {
   const value = data[key];
   if (typeof value === 'string' && value.length) return value;
-  if (required) issue(issues, file, `Required field "${key}" must be a non-empty string.`);
+  issue(issues, file, `Required field "${key}" must be a non-empty string.`, code);
   return undefined;
 }
 function identifier(data: Data, key: string, file: string, issues: ValidationIssue[]): string {
   const value = text(data, key, file, issues) ?? 'invalid';
-  if (!ID.test(value)) issue(issues, file, `Identifier "${value}" must match [a-z][a-z0-9._-]*.`);
+  if (!ID.test(value))
+    issue(issues, file, `Identifier "${value}" must match [a-z][a-z0-9._-]*.`, 'MCF_ID_INVALID');
   return value;
 }
 function optionalText(
@@ -92,10 +116,11 @@ function optionalText(
   key: string,
   file: string,
   issues: ValidationIssue[],
+  code?: string,
 ): string | undefined {
   if (data[key] === undefined) return undefined;
   if (typeof data[key] === 'string') return data[key] as string;
-  issue(issues, file, `Optional field "${key}" must be a string.`);
+  issue(issues, file, `Optional field "${key}" must be a string.`, code);
   return undefined;
 }
 function strings(
@@ -103,10 +128,11 @@ function strings(
   key: string,
   file: string,
   issues: ValidationIssue[],
+  code?: string,
 ): string[] | undefined {
   if (value === undefined) return undefined;
   if (Array.isArray(value) && value.every((x) => typeof x === 'string')) return value;
-  issue(issues, file, `Field "${key}" must be a list of strings.`);
+  issue(issues, file, `Field "${key}" must be a list of strings.`, code);
   return undefined;
 }
 function portablePath(
@@ -117,25 +143,34 @@ function portablePath(
   issues: ValidationIssue[],
 ): string | undefined {
   if (!ref || ref.includes('\\') || path.isAbsolute(ref) || /^[A-Za-z]:[\\/]/.test(ref)) {
-    issue(issues, file, `Path must be a non-empty relative path using forward slashes: ${ref}`);
+    issue(
+      issues,
+      file,
+      `Path must be a non-empty relative path using forward slashes: ${ref}`,
+      'MCF_PATH_INVALID',
+    );
     return;
   }
   const resolved = path.resolve(base, ref);
   const relative = path.relative(root, resolved);
   if (relative.startsWith('..') || path.isAbsolute(relative)) {
-    issue(issues, file, `Path escapes the course root: ${ref}`);
+    issue(issues, file, `Path escapes the course root: ${ref}`, 'MCF_PATH_TRAVERSAL');
     return;
   }
   return resolved;
 }
-function maskComments(source: string): string {
-  return source.replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\r\n]/g, ' '));
-}
 async function yamlFile(file: string, display: string, issues: ValidationIssue[]): Promise<Data> {
   try {
-    return obj(yaml.load(await fs.readFile(file, 'utf8')));
+    return obj(load(await fs.readFile(file, 'utf8')));
   } catch (error) {
-    issue(issues, display, `Invalid YAML: ${(error as Error).message}`);
+    issue(
+      issues,
+      display,
+      `Invalid YAML: ${(error as Error).message}`,
+      (error as NodeJS.ErrnoException).code
+        ? 'MCF_FILE_MISSING'
+        : yamlCode(error, 'MCF_YAML_INVALID'),
+    );
     return {};
   }
 }
@@ -144,20 +179,39 @@ async function isReallyContained(root: string, candidate: string): Promise<boole
   const relative = path.relative(realRoot, realCandidate);
   return !relative.startsWith('..') && !path.isAbsolute(relative);
 }
-function parseQuestion(raw: string, file: string, issues: ValidationIssue[]): Question | undefined {
+const report = issue;
+function parseQuestion(
+  raw: string,
+  file: string,
+  issues: ValidationIssue[],
+  line: number,
+): Question | undefined {
+  const issue = (_issues: unknown, _file: string, message: string, code?: string) =>
+    report(issues, file, message, code ?? 'MCF_QUESTION_FIELDS_INVALID', line);
   let data: Data;
   try {
-    data = obj(yaml.load(raw));
+    data = obj(load(raw));
   } catch (error) {
-    issue(issues, file, `Invalid mcf-question YAML: ${(error as Error).message}`);
+    issue(
+      issues,
+      file,
+      `Invalid mcf-question YAML: ${(error as Error).message}`,
+      yamlCode(error, 'MCF_QUESTION_YAML_INVALID'),
+    );
     return;
   }
-  unknownFields(data, FIELDS.question, file, issues, 'Question');
+  unknownFields(data, FIELDS.question, file, issues, 'Question', 'MCF_QUESTION_FIELDS_INVALID');
   const id = identifier(data, 'id', file, issues);
-  const type = text(data, 'type', file, issues) ?? 'invalid';
-  const prompt = text(data, 'prompt', file, issues) ?? '';
+  const code = 'MCF_QUESTION_FIELDS_INVALID';
+  const type = text(data, 'type', file, issues, code) ?? 'invalid';
+  const prompt = text(data, 'prompt', file, issues, code) ?? '';
   if (!QUESTION_TYPES.has(type))
-    issue(issues, file, `Question "${id}" has unsupported type "${type}".`);
+    issue(
+      issues,
+      file,
+      `Question "${id}" has unsupported type "${type}".`,
+      'MCF_QUESTION_TYPE_UNSUPPORTED',
+    );
   const optionsRaw = data.options;
   let options: { id: string; text: string }[] | undefined;
   if (optionsRaw !== undefined) {
@@ -165,16 +219,28 @@ function parseQuestion(raw: string, file: string, issues: ValidationIssue[]): Qu
     else
       options = optionsRaw.map((entry) => {
         const option = obj(entry);
-        unknownFields(option, FIELDS.option, file, issues, `Option in question "${id}"`);
+        unknownFields(
+          option,
+          FIELDS.option,
+          file,
+          issues,
+          `Option in question "${id}"`,
+          'MCF_QUESTION_FIELDS_INVALID',
+        );
         return {
           id: identifier(option, 'id', file, issues),
-          text: text(option, 'text', file, issues) ?? '',
+          text: text(option, 'text', file, issues, code) ?? '',
         };
       });
   }
   const optionIds = options?.map((x) => x.id) ?? [];
   if (new Set(optionIds).size !== optionIds.length)
-    issue(issues, file, `Question "${id}" has duplicate option IDs.`);
+    issue(
+      issues,
+      file,
+      `Question "${id}" has duplicate option IDs.`,
+      'MCF_QUESTION_DUPLICATE_OPTION_ID',
+    );
   if (type === 'multiple_choice' || type === 'multiple_select') {
     if (!options?.length) issue(issues, file, `Question "${id}" requires options.`);
     const answers = type === 'multiple_select' ? data.answer : [data.answer];
@@ -187,6 +253,7 @@ function parseQuestion(raw: string, file: string, issues: ValidationIssue[]): Qu
             issues,
             file,
             `Question "${id}" references answer "${answer}", but no option with that ID exists.`,
+            'MCF_QUESTION_ANSWER_REFERENCE_INVALID',
           );
     if (
       type === 'multiple_select' &&
@@ -213,7 +280,7 @@ function parseQuestion(raw: string, file: string, issues: ValidationIssue[]): Qu
       (!Number.isInteger(data[field]) || (data[field] as number) <= 0)
     )
       issue(issues, file, `Essay question "${id}" field "${field}" must be a positive integer.`);
-  const keywords = strings(data.keywords, 'keywords', file, issues);
+  const keywords = strings(data.keywords, 'keywords', file, issues, code);
   if (data.keywords !== undefined && (!keywords?.length || keywords.some((word) => !word.trim())))
     issue(
       issues,
@@ -252,8 +319,8 @@ function parseQuestion(raw: string, file: string, issues: ValidationIssue[]): Qu
     issue(issues, file, `Question "${id}" points must be non-negative.`);
   if (data.required !== undefined && typeof data.required !== 'boolean')
     issue(issues, file, `Question "${id}" required must be boolean.`);
-  const hint = optionalText(data, 'hint', file, issues);
-  const explanation = optionalText(data, 'explanation', file, issues);
+  const hint = optionalText(data, 'hint', file, issues, code);
+  const explanation = optionalText(data, 'explanation', file, issues, code);
   return {
     id,
     type: type as Question['type'],
@@ -271,54 +338,61 @@ function parseQuestion(raw: string, file: string, issues: ValidationIssue[]): Qu
     minimum_keywords: data.minimum_keywords as number | undefined,
   };
 }
+const GRAMMAR_CODES: Record<GrammarFault, string> = {
+  frontmatter: 'MCF_LESSON_FRONTMATTER_INVALID',
+  outside: 'MCF_LESSON_CONTENT_OUTSIDE_ACTIVITY',
+  unterminated: 'MCF_ACTIVITY_UNTERMINATED',
+  nested: 'MCF_ACTIVITY_NESTED',
+  empty: 'MCF_SCHEMA_INVALID',
+};
 export function parseLessonSource(
   source: string,
   file: string,
   issues: ValidationIssue[] = [],
 ): Lesson {
-  const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
-  if (!match) {
-    issue(issues, file, 'Lesson must begin with YAML frontmatter delimited by ---.');
-    return { id: 'invalid', title: '', source: file, activities: [] };
-  }
+  // MCF 1.0 has no lexical grammar of its own. The one of 1.1 decides what is inside a fence.
+  const raw = readLesson(
+    source,
+    { infos: new Set(['mcf-question']), lenient: true },
+    (fault, message, line) => issue(issues, file, message, GRAMMAR_CODES[fault], line),
+  );
+  if (!raw) return { id: 'invalid', title: '', source: file, activities: [] };
   let front: Data = {};
   try {
-    front = obj(yaml.load(match[1]));
+    front = obj(load(raw.frontmatter));
   } catch (error) {
-    issue(issues, file, `Invalid frontmatter YAML: ${(error as Error).message}`);
-  }
-  unknownFields(front, FIELDS.lesson, file, issues, 'Lesson frontmatter');
-  const body = match[2];
-  const discoveryBody = maskComments(body);
-  const activities: Activity[] = [];
-  const re =
-    /:::mcf-activity\s*\r?\n([\s\S]*?)\r?\n:::\s*\r?\n([\s\S]*?)\r?\n:::mcf-end(?:\s*\r?\n|\s*$)/g;
-  let cursor = 0;
-  let found: RegExpExecArray | null;
-  while ((found = re.exec(discoveryBody))) {
-    const original = body.slice(found.index, re.lastIndex);
-    const originalFound = original.match(
-      /^:::mcf-activity\s*\r?\n([\s\S]*?)\r?\n:::\s*\r?\n([\s\S]*?)\r?\n:::mcf-end(?:\s*\r?\n|\s*$)/,
+    issue(
+      issues,
+      file,
+      `Invalid frontmatter YAML: ${(error as Error).message}`,
+      yamlCode(error, 'MCF_LESSON_FRONTMATTER_INVALID'),
     );
-    if (!originalFound) continue;
-    const outside = discoveryBody
-      .slice(cursor, found.index)
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .trim();
-    if (outside)
-      issue(issues, file, `Content outside an activity container near "${outside.slice(0, 40)}".`);
-    cursor = re.lastIndex;
+  }
+  unknownFields(
+    front,
+    FIELDS.lesson,
+    file,
+    issues,
+    'Lesson frontmatter',
+    'MCF_LESSON_FRONTMATTER_INVALID',
+  );
+  const activities: Activity[] = raw.activities.map((item) => {
+    const invalid = (message: string, code = 'MCF_ACTIVITY_HEADER_INVALID') =>
+      issue(issues, file, message, code, item.headerLine);
     let meta: Data = {};
     try {
-      meta = obj(yaml.load(originalFound[1]));
+      meta = obj(load(item.header));
     } catch (error) {
-      issue(issues, file, `Invalid activity YAML: ${(error as Error).message}`);
+      invalid(
+        `Invalid activity YAML: ${(error as Error).message}`,
+        yamlCode(error, 'MCF_ACTIVITY_HEADER_INVALID'),
+      );
     }
-    unknownFields(meta, FIELDS.activity, file, issues, 'Activity');
+    unknownFields(meta, FIELDS.activity, file, issues, 'Activity', 'MCF_ACTIVITY_HEADER_INVALID');
     const id = identifier(meta, 'id', file, issues);
-    const type = text(meta, 'type', file, issues) ?? 'invalid';
+    const type = text(meta, 'type', file, issues, 'MCF_ACTIVITY_HEADER_INVALID') ?? 'invalid';
     if (!ACTIVITY_TYPES.has(type))
-      issue(issues, file, `Activity "${id}" has unsupported type "${type}".`);
+      invalid(`Activity "${id}" has unsupported type "${type}".`, 'MCF_ACTIVITY_TYPE_UNSUPPORTED');
     if (
       meta.passing_score !== undefined &&
       (type !== 'assessment' ||
@@ -327,62 +401,62 @@ export function parseLessonSource(
         meta.passing_score < 0 ||
         meta.passing_score > 1)
     )
-      issue(issues, file, `Activity "${id}" has invalid passing_score.`);
+      invalid(`Activity "${id}" has invalid passing_score.`);
     if (
       meta.randomize !== undefined &&
       (!['practice', 'assessment'].includes(type) || typeof meta.randomize !== 'boolean')
     )
-      issue(issues, file, `Activity "${id}" has invalid randomize.`);
+      invalid(`Activity "${id}" has invalid randomize.`);
     if (
       meta.question_pool_size !== undefined &&
       (!['practice', 'assessment'].includes(type) ||
         !Number.isInteger(meta.question_pool_size) ||
         (meta.question_pool_size as number) <= 0)
     )
-      issue(issues, file, `Activity "${id}" has invalid question_pool_size.`);
+      invalid(`Activity "${id}" has invalid question_pool_size.`);
     const questions: Question[] = [];
-    const content = originalFound[2].replace(
-      /```mcf-question\s*\r?\n([\s\S]*?)\r?\n```/g,
-      (_all, raw: string) => {
-        const q = parseQuestion(raw, file, issues);
-        if (q) questions.push(q);
-        return `\n<div data-mcf-question="${q?.id ?? 'invalid'}"></div>\n`;
-      },
-    );
+    const content: string[] = [];
+    let next = item.body.findIndex((line) => line.trim());
+    if (next < 0) next = item.body.length;
+    for (const fence of item.fences) {
+      content.push(...item.body.slice(next, fence.start));
+      next = fence.end + 1;
+      const question = parseQuestion(fence.content, file, issues, item.bodyLine + fence.start);
+      if (question) questions.push(question);
+      content.push('', `<div data-mcf-question="${question?.id ?? 'invalid'}"></div>`, '');
+    }
+    content.push(...item.body.slice(next));
     if (typeof meta.question_pool_size === 'number' && meta.question_pool_size > questions.length)
-      issue(
-        issues,
-        file,
+      invalid(
         `Activity "${id}" question_pool_size exceeds its ${questions.length} available questions.`,
+        'MCF_QUESTION_POOL_INVALID',
       );
-    activities.push({
+    return {
       id,
       type: type as Activity['type'],
-      title: optionalText(meta, 'title', file, issues),
+      title: optionalText(meta, 'title', file, issues, 'MCF_ACTIVITY_HEADER_INVALID'),
       passing_score: meta.passing_score as number | undefined,
       randomize: meta.randomize as boolean | undefined,
       question_pool_size: meta.question_pool_size as number | undefined,
-      content,
+      content: content.join('\n'),
       questions,
-    });
-  }
-  if (discoveryBody.slice(cursor).trim())
-    issue(issues, file, 'Unclosed activity container or content outside an activity.');
-  if (!activities.length) issue(issues, file, 'Lesson must contain at least one activity.');
+    };
+  });
   const activityIds = activities.map((activity) => activity.id);
   const questionIds = activities.flatMap((activity) =>
     activity.questions.map((question) => question.id),
   );
   if (new Set(activityIds).size !== activityIds.length)
-    issue(issues, file, 'Activity IDs must be unique within the lesson.');
+    issue(issues, file, 'Activity IDs must be unique within the lesson.', 'MCF_ID_DUPLICATE');
   if (new Set(questionIds).size !== questionIds.length)
-    issue(issues, file, 'Question IDs must be unique within the lesson.');
+    issue(issues, file, 'Question IDs must be unique within the lesson.', 'MCF_ID_DUPLICATE');
+  const code = 'MCF_LESSON_FRONTMATTER_INVALID';
   return {
     id: identifier(front, 'id', file, issues),
-    title: text(front, 'title', file, issues) ?? '',
-    description: optionalText(front, 'description', file, issues),
-    authors: strings(front.authors, 'authors', file, issues),
-    license: optionalText(front, 'license', file, issues),
+    title: text(front, 'title', file, issues, code) ?? '',
+    description: optionalText(front, 'description', file, issues, code),
+    authors: strings(front.authors, 'authors', file, issues, code),
+    license: optionalText(front, 'license', file, issues, code),
     source: file,
     activities,
   };
@@ -409,7 +483,8 @@ export async function parseCourse10(input: string): Promise<Course> {
     issue(
       issues,
       'manifest.yaml',
-      `Unsupported MCF version "${String(manifest.mcf)}". This compiler currently supports "1.0".`,
+      `Unsupported MCF version "${String(manifest.mcf)}". This parser reads "1.0".`,
+      'MCF_VERSION_UNSUPPORTED',
     );
   const chaptersDir = path.join(root, 'chapters');
   try {
@@ -449,15 +524,26 @@ export async function parseCourse10(input: string): Promise<Course> {
           issues,
           'manifest.yaml',
           `Chapter source must identify a directory under chapters/: ${source}`,
+          'MCF_PATH_INVALID',
         );
       try {
         if (!(await fs.stat(chapterDir)).isDirectory()) throw new Error();
         if (!(await isReallyContained(root, chapterDir))) {
-          issue(issues, 'manifest.yaml', `Chapter path escapes the course root: ${source}`);
+          issue(
+            issues,
+            'manifest.yaml',
+            `Chapter path escapes the course root: ${source}`,
+            'MCF_PATH_TRAVERSAL',
+          );
           continue;
         }
       } catch {
-        issue(issues, 'manifest.yaml', `Chapter path does not exist: ${source}`);
+        issue(
+          issues,
+          'manifest.yaml',
+          `Chapter path does not exist: ${source}`,
+          'MCF_FILE_MISSING',
+        );
         continue;
       }
       const display = `${source}/chapter.yaml`;
@@ -490,10 +576,20 @@ export async function parseCourse10(input: string): Promise<Course> {
             path.isAbsolute(lessonRelative) ||
             path.extname(lessonPath) !== '.mcf'
           )
-            issue(issues, display, `Lesson must be a .mcf file under lessons/: ${ref}`);
+            issue(
+              issues,
+              display,
+              `Lesson must be a .mcf file under lessons/: ${ref}`,
+              'MCF_PATH_INVALID',
+            );
           try {
             if (!(await isReallyContained(root, lessonPath))) {
-              issue(issues, display, `Lesson path escapes the course root: ${ref}`);
+              issue(
+                issues,
+                display,
+                `Lesson path escapes the course root: ${ref}`,
+                'MCF_PATH_TRAVERSAL',
+              );
               continue;
             }
             const realLessonPath = await fs.realpath(lessonPath);
@@ -515,7 +611,7 @@ export async function parseCourse10(input: string): Promise<Course> {
               ),
             );
           } catch {
-            issue(issues, display, `Lesson path does not exist: ${ref}`);
+            issue(issues, display, `Lesson path does not exist: ${ref}`, 'MCF_FILE_MISSING');
           }
         }
       chapters.push({
@@ -528,7 +624,12 @@ export async function parseCourse10(input: string): Promise<Course> {
     }
   const chapterIds = chapters.map((chapter) => chapter.id);
   if (new Set(chapterIds).size !== chapterIds.length)
-    issue(issues, 'manifest.yaml', 'Chapter IDs must be unique within the course.');
+    issue(
+      issues,
+      'manifest.yaml',
+      'Chapter IDs must be unique within the course.',
+      'MCF_ID_DUPLICATE',
+    );
   const lessonSources = new Map<string, Set<string>>();
   for (const lesson of chapters.flatMap((chapter) => chapter.lessons)) {
     const sources = lessonSources.get(lesson.id) ?? new Set<string>();
@@ -540,6 +641,7 @@ export async function parseCourse10(input: string): Promise<Course> {
       issues,
       'manifest.yaml',
       'Distinct lesson files must use unique lesson IDs within the course.',
+      'MCF_ID_DUPLICATE',
     );
   const course: Course = {
     mcf: '1.0',
@@ -574,16 +676,21 @@ export async function parseCourse10(input: string): Promise<Course> {
       }
       return;
     }
+    if (isUnsafeReference(ref)) {
+      issue(issues, display, `This link is not safe: ${ref}`, 'MCF_SECURITY_POLICY_REJECTED');
+      return;
+    }
     const base = lesson ? path.dirname(path.join(root, lesson.source)) : root;
-    const resolved = portablePath(root, base, ref, display, issues);
+    const target = lesson ? localTarget(ref) : ref;
+    const resolved = portablePath(root, base, target, display, issues);
     if (!resolved) return;
     try {
       if (!(await fs.stat(resolved)).isFile()) throw new Error();
       if (!(await isReallyContained(root, resolved))) {
-        issue(issues, display, `Path escapes the course root: ${ref}`);
+        issue(issues, display, `Path escapes the course root: ${ref}`, 'MCF_PATH_TRAVERSAL');
       }
     } catch {
-      issue(issues, display, `Referenced local asset does not exist: ${ref}`);
+      issue(issues, display, `Referenced local asset does not exist: ${ref}`, 'MCF_FILE_MISSING');
     }
   };
   if (course.cover) await checkReference(course.cover);

@@ -87,4 +87,4 @@ for (const name of names['1.1'].filter((item) => !names['1.2'].includes(item))) 
   if (JSON.stringify(plain(newer)) !== JSON.stringify(all['1.1'][name]))
     throw new Error(`The ${name} schema of 1.2 differs from 1.1; add it to the list.`);
 }
-console.log(`Copied mcf-spec ${commit}.`);
+process.stdout.write(`Copied mcf-spec ${commit}.\n`);
