@@ -1,11 +1,12 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
+import yaml from 'js-yaml';
 import type { Course, Diagnostic, McfPackage, McfVersion, PackageKind } from './model.js';
 import { ValidationError } from './model.js';
 import { openPackageSource } from './package-reader.js';
 import { parseCourse10 } from './parser.js';
-import { parsePackage11 } from './parser11.js';
-import { diagnostic, object, parseMcfYaml } from './yaml-profile.js';
+import { context, parsePackage11, readText } from './parser11.js';
+import { validateSchema, type SchemaSet } from './schema.js';
+import { schemas as schemas11 } from './schemas11.js';
+import { diagnostic, object, parseYaml } from './yaml-profile.js';
 
 export interface ParseOptions {
   expectedVersion?: McfVersion;
@@ -25,90 +26,92 @@ export interface ValidationResult {
   diagnostics: Diagnostic[];
 }
 
-async function manifestAt(root: string, issues: Diagnostic[]) {
-  try {
-    return (
-      object(
-        parseMcfYaml(
-          await fs.readFile(path.join(root, 'manifest.yaml'), 'utf8'),
-          'manifest.yaml',
-          issues,
-        ),
-      ) ?? {}
-    );
-  } catch {
-    issues.push(
-      diagnostic(
-        'MCF_PACKAGE_ENTRY_MISSING',
-        'manifest.yaml',
-        'Package root has no manifest.yaml.',
-      ),
-    );
-    return {};
-  }
-}
+const VERSIONS: readonly McfVersion[] = ['1.0', '1.1', '1.2-rc.1'];
 
 export async function validatePackage(
   input: string,
   options: ParseOptions = {},
 ): Promise<ValidationResult> {
   const diagnostics: Diagnostic[] = [];
+  const invalid = (code: string, message: string, version?: McfVersion): ValidationResult => {
+    diagnostics.push(diagnostic(code, 'manifest.yaml', message));
+    return { valid: false, ...(version ? { version } : {}), diagnostics };
+  };
   const source = await openPackageSource(input, diagnostics);
   if (!source) return { valid: false, diagnostics };
-  const manifest = await manifestAt(source.root, diagnostics);
-  const declared = manifest.mcf;
-  if (declared !== '1.0' && declared !== '1.1') {
-    diagnostics.push(
-      diagnostic(
-        'MCF_VERSION_UNSUPPORTED',
-        'manifest.yaml',
-        `Unsupported MCF version "${String(declared)}".`,
-      ),
-    );
-    return { valid: false, diagnostics };
+  let text: string;
+  try {
+    text = await readText(source.root, 'manifest.yaml');
+  } catch (error) {
+    return error instanceof TypeError
+      ? invalid('MCF_YAML_INVALID', 'The file is not UTF-8 text.')
+      : invalid('MCF_PACKAGE_ENTRY_MISSING', 'Package root has no manifest.yaml.');
   }
-  if (options.expectedVersion && options.expectedVersion !== declared)
-    diagnostics.push(
-      diagnostic(
-        'MCF_VERSION_UNSUPPORTED',
-        'manifest.yaml',
-        `Expected MCF ${options.expectedVersion}, but the package declares ${declared}.`,
-      ),
+  const profile: Diagnostic[] = [];
+  let manifest = parseYaml(text, 'manifest.yaml', profile);
+  let declared = object(manifest.value)?.mcf;
+  // The restricted YAML profile came with 1.1.
+  if (!manifest.valid && declaresVersion10(text)) declared = '1.0';
+  else if (!manifest.valid) return { valid: false, diagnostics: [...diagnostics, ...profile] };
+  else if (!object(manifest.value))
+    return invalid('MCF_SCHEMA_INVALID', 'The manifest must be one YAML mapping.');
+  if (!VERSIONS.includes(declared as McfVersion))
+    return invalid('MCF_VERSION_UNSUPPORTED', `Unsupported MCF version "${String(declared)}".`);
+  const version = declared as McfVersion;
+  if (options.expectedVersion && options.expectedVersion !== version)
+    return invalid(
+      'MCF_VERSION_UNSUPPORTED',
+      `Expected MCF ${options.expectedVersion}, but the package declares ${version}.`,
+      version,
     );
   let parsed: McfPackage | undefined;
-  if (!diagnostics.some((item) => item.severity === 'error')) {
-    if (declared === '1.0') {
-      // ZIP is transport only. Safe extraction happens before exact version
-      // dispatch, so no 1.1 source semantics leak into the 1.0 parser.
-      try {
-        parsed = await parseCourse10(source.root);
-        parsed.sourceType = source.sourceType;
-        parsed.diagnostics = diagnostics;
-      } catch (error) {
-        if (error instanceof ValidationError) diagnostics.push(...error.issues);
-        else
-          diagnostics.push(
-            diagnostic('MCF_SCHEMA_INVALID', 'manifest.yaml', (error as Error).message),
-          );
-      }
-    } else
+  if (version === '1.0') {
+    // ZIP is transport only. Safe extraction happens before exact version
+    // dispatch, so no 1.1 source semantics leak into the 1.0 parser.
+    try {
+      parsed = await parseCourse10(source.root);
+      parsed.sourceType = source.sourceType;
+      parsed.diagnostics = diagnostics;
+    } catch (error) {
+      if (error instanceof ValidationError) diagnostics.push(...error.issues);
+      else return invalid('MCF_SCHEMA_INVALID', (error as Error).message, version);
+    }
+  } else {
+    const v12 = version === '1.2-rc.1' ? await import('./version12.js') : undefined;
+    if (v12)
+      manifest = parseYaml(text, 'manifest.yaml', diagnostics, 'MCF_YAML_INVALID', {
+        strictScalars: true,
+      });
+    if (manifest.valid)
       parsed = await parsePackage11(
         source.root,
         manifest,
-        diagnostics,
+        context({
+          issues: diagnostics,
+          supportedExtensions: new Set(options.supportedExtensions ?? []),
+          ...(v12 ? { v12 } : {}),
+        }),
         source.sourceType,
-        new Set(options.supportedExtensions ?? []),
       );
   }
   return {
-    valid: !diagnostics.some((item) => item.severity === 'error'),
-    version: declared,
+    valid: !!parsed && !diagnostics.some((item) => item.severity === 'error'),
+    version,
     kind:
       parsed?.kind ??
-      (declared === '1.0' ? 'course' : ((manifest.kind as PackageKind) ?? 'course')),
+      (version === '1.0'
+        ? 'course'
+        : ((object(manifest.value)?.kind as PackageKind | undefined) ?? 'course')),
     package: parsed,
     diagnostics,
   };
+}
+function declaresVersion10(text: string): boolean {
+  try {
+    return object(yaml.load(text, { schema: yaml.CORE_SCHEMA }))?.mcf === '1.0';
+  } catch {
+    return false;
+  }
 }
 
 export async function parsePackage(input: string, options: ParseOptions = {}): Promise<McfPackage> {
@@ -118,7 +121,9 @@ export async function parsePackage(input: string, options: ParseOptions = {}): P
 }
 
 export async function parsePackageSet(options: PackageSetOptions): Promise<McfPackage[]> {
-  const parsed = await Promise.all(options.packages.map((input) => parsePackage(input, options)));
+  // One after the other: a browser host mounts files in one place, and errors keep their order.
+  const parsed: McfPackage[] = [];
+  for (const input of options.packages) parsed.push(await parsePackage(input, options));
   const diagnostics: Diagnostic[] = [];
   const identities = new Map<string, McfPackage>();
   for (const item of parsed) {
@@ -207,24 +212,23 @@ export async function parseCourse(input: string, options: ParseOptions = {}): Pr
 }
 
 export interface CapabilityDeclaration {
-  mcf_capabilities: '1.1';
+  mcf_capabilities: '1.2-rc.1';
   implementation: { name: string; version: string };
   mcf_versions: McfVersion[];
   conformance: [];
   package_kinds: PackageKind[];
   question_types: string[];
+  activity_types: string[];
   features: string[];
   extensions: string[];
-  limits: Record<string, number>;
 }
 
 export function capabilities(implementationVersion = '0.0.0'): CapabilityDeclaration {
   return {
-    mcf_capabilities: '1.1',
+    mcf_capabilities: '1.2-rc.1',
     implementation: { name: 'mcf-npm', version: implementationVersion },
-    mcf_versions: ['1.0', '1.1'],
-    // This declaration is deliberately concrete: full conformance classes are
-    // not claimed until the complete canonical runner is green.
+    mcf_versions: [...VERSIONS],
+    // No class is claimed: nobody can claim conformance to a release candidate.
     conformance: [],
     package_kinds: ['course', 'module', 'lesson', 'question_bank', 'asset_collection'],
     question_types: [
@@ -237,56 +241,51 @@ export function capabilities(implementationVersion = '0.0.0'): CapabilityDeclara
       'open_response',
       'matching',
       'ordering',
+      'expression',
+      'matrix',
+      'manipulative',
+      'observation',
+      'code',
     ],
+    activity_types: ['notes', 'practice', 'assessment', 'assignment'],
     features: [
-      'directory',
       'archive',
-      'structured_diagnostics',
-      'static_course_compilation',
-      'standalone_html',
       'accessibility_assets',
-      'closed_package_sets',
+      'completion',
+      'rubrics',
+      'question_banks',
+      'figure',
+      'figure.plot',
+      'figure.diagram',
+      'figure.space',
+      'figure.flow',
+      'figure.timeline',
+      'figure.circuit',
+      'figure.table',
+      'figure.model',
+      'figure.data',
+      'steps',
+      'feedback_cases',
     ],
     extensions: [],
-    limits: {
-      archive_entries: 4096,
-      archive_entry_bytes: 64 * 1024 * 1024,
-      archive_total_bytes: 512 * 1024 * 1024,
-      archive_compression_ratio: 200,
-      completion_depth: 8,
-    },
   };
 }
 
-export function validateCapabilityDeclaration(value: unknown): Diagnostic[] {
-  const issues: Diagnostic[] = [];
-  const data = value && typeof value === 'object' && !Array.isArray(value) ? (value as any) : {};
-  const requiredArrays = ['mcf_versions', 'conformance', 'package_kinds', 'question_types'];
-  if (
-    data.mcf_capabilities !== '1.1' ||
-    !data.implementation ||
-    typeof data.implementation.name !== 'string' ||
-    typeof data.implementation.version !== 'string' ||
-    requiredArrays.some((key) => !Array.isArray(data[key]))
-  )
-    issues.push(
-      diagnostic(
-        'MCF_SCHEMA_INVALID',
-        'capabilities.yaml',
-        'Capability declaration has invalid required fields.',
-      ),
-    );
-  if (
-    Array.isArray(data.conformance) &&
-    data.conformance.length &&
-    (!data.mcf_versions?.includes('1.0') || !data.mcf_versions?.includes('1.1'))
-  )
-    issues.push(
-      diagnostic(
-        'MCF_SCHEMA_INVALID',
-        'capabilities.yaml',
-        'A conformance claim requires both MCF 1.0 and 1.1.',
-      ),
-    );
-  return issues;
+/** Validate a capability document of MCF 1.1 or 1.2-rc.1 (Section 20). */
+export async function validateCapabilities(value: unknown): Promise<Diagnostic[]> {
+  const version = object(value)?.mcf_capabilities;
+  const schemas = version === '1.2-rc.1' ? (await import('./schemas12.js')).schemas : schemas11;
+  return capabilityFaults(schemas, value);
 }
+/** The same for a document of MCF 1.1. */
+export function validateCapabilityDeclaration(value: unknown): Diagnostic[] {
+  return capabilityFaults(schemas11, value);
+}
+const capabilityFaults = (schemas: SchemaSet, value: unknown) =>
+  validateSchema(schemas, 'capabilities', value).map((error) =>
+    diagnostic(
+      'MCF_SCHEMA_INVALID',
+      'capabilities.yaml',
+      `${error.path.join('.')}: ${error.message}`,
+    ),
+  );

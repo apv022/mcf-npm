@@ -1,8 +1,8 @@
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { marked, Renderer } from 'marked';
 import sanitizeHtml from 'sanitize-html';
 import katex from 'katex';
+import { protectMath } from './math.js';
 import type { Course, Lesson, Question } from './model.js';
 
 export function escape(value: unknown): string {
@@ -53,110 +53,12 @@ export function youtubeVideoId(source: string): string | undefined {
   }
   return undefined;
 }
-type MathExpression = { source: string; displayMode: boolean };
-
-function closingDelimiter(source: string, start: number, delimiter: string): number {
-  for (let index = start; index <= source.length - delimiter.length; index++) {
-    if (source.startsWith(delimiter, index)) {
-      let backslashes = 0;
-      for (let cursor = index - 1; cursor >= 0 && source[cursor] === '\\'; cursor--) backslashes++;
-      if (backslashes % 2 === 0) return index;
-    }
-  }
-  return -1;
-}
-
-function fenceAt(source: string, index: number): { end: number } | undefined {
-  if (index > 0 && source[index - 1] !== '\n') return undefined;
-  const line = source.slice(index).match(/^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n|$)/);
-  if (!line) return undefined;
-  const marker = line[1][0];
-  const length = line[1].length;
-  let cursor = index + line[0].length;
-  const closing = new RegExp(`^ {0,3}${marker}{${length},}[ \\t]*(?:\\n|$)`);
-  while (cursor <= source.length) {
-    const end = source.indexOf('\n', cursor);
-    const lineEnd = end < 0 ? source.length : end + 1;
-    if (closing.test(source.slice(cursor, lineEnd))) return { end: lineEnd };
-    if (end < 0) break;
-    cursor = lineEnd;
-  }
-  return { end: source.length };
-}
-
-/** Protect math before Markdown sees it, while leaving code spans and fences untouched. */
-function protectMath(source: string): {
-  source: string;
-  expressions: MathExpression[];
-  tokenPrefix: string;
-} {
-  const expressions: Array<{ source: string; displayMode: boolean }> = [];
-  const tokenPrefix = `MCF_MATH_${randomUUID().replaceAll('-', '')}_`;
-  const placeholder = (value: string, displayMode: boolean) => {
-    const index = expressions.push({ source: value, displayMode }) - 1;
-    return `${tokenPrefix}${index}END`;
-  };
-  let output = '';
-  let index = 0;
-  while (index < source.length) {
-    const fence = fenceAt(source, index);
-    if (fence) {
-      output += source.slice(index, fence.end);
-      index = fence.end;
-      continue;
-    }
-    if (source[index] === '`') {
-      const run = source.slice(index).match(/^`+/)![0];
-      const end = source.indexOf(run, index + run.length);
-      if (end >= 0) {
-        const finish = end + run.length;
-        output += source.slice(index, finish);
-        index = finish;
-        continue;
-      }
-    }
-    if (source[index] !== '$' || (index > 0 && source[index - 1] === '\\')) {
-      output += source[index++];
-      continue;
-    }
-    const display = source.startsWith('$$', index);
-    const delimiter = display ? '$$' : '$';
-    const end = closingDelimiter(source, index + delimiter.length, delimiter);
-    if (end < 0 || (!display && source.slice(index + 1, end).includes('\n'))) {
-      output += source[index++];
-      continue;
-    }
-    output += placeholder(source.slice(index + delimiter.length, end), display);
-    index = end + delimiter.length;
-  }
-  return { source: output, expressions, tokenPrefix };
-}
-
-function math(
-  source: string,
-  renderer: Renderer,
-): { rendered: string; expressions: MathExpression[]; tokenPrefix: string } {
-  const protectedMath = protectMath(source);
-  const tokens = marked.lexer(protectedMath.source, { async: false, gfm: true });
-  const rendered = marked.parser(tokens, { renderer, gfm: true });
-  return {
-    rendered,
-    expressions: protectedMath.expressions,
-    tokenPrefix: protectedMath.tokenPrefix,
-  };
-}
-
-function restoreMath(rendered: string, expressions: MathExpression[], tokenPrefix: string): string {
-  return rendered.replace(new RegExp(`${tokenPrefix}(\\d+)END`, 'g'), (_match, index: string) => {
-    const expression = expressions[Number(index)];
-    return katex.renderToString(expression.source, {
-      displayMode: expression.displayMode,
-      throwOnError: false,
-      trust: false,
-      output: 'htmlAndMathml',
-    });
-  });
-}
+const TEXT_FIELDS: Record<string, string[]> = {
+  code: ['text'],
+  codespan: ['text'],
+  image: ['text', 'href', 'title'],
+  link: ['href', 'title'],
+};
 export function rich(
   source: string,
   lesson: Lesson,
@@ -174,6 +76,7 @@ export function rich(
       return `<figure><${kind} controls preload="metadata" src="${escape(url)}"></${kind}>${label ? `<figcaption>${escape(label)}</figcaption>` : ''}${/^https?:/i.test(ref) ? '<small>Remote media — internet required</small>' : ''}</figure>`;
     },
   );
+  const math = protectMath(input, course.mcf !== '1.0' && course.mcf !== '1.1');
   const renderer = new Renderer();
   renderer.image = ({ href, title, text }) =>
     `<img src="${escape(safeUrl(localUrl(href, lesson, course, resolveAsset)))}" alt="${escape(text)}"${title ? ` title="${escape(title)}"` : ''}>`;
@@ -183,8 +86,16 @@ export function rich(
       : safeUrl(localUrl(href, lesson, course, resolveAsset));
     return `<a href="${escape(url)}"${title ? ` title="${escape(title)}"` : ''}>${renderer.parser.parseInline(tokens)}</a>`;
   };
-  const mathResult = math(input, renderer);
-  const sanitized = sanitizeHtml(mathResult.rendered, {
+  const tokens = marked.lexer(math.source, { async: false, gfm: true });
+  // A dollar sign in code or in an attribute is text.
+  marked.walkTokens(tokens, (token) => {
+    const fields = TEXT_FIELDS[token.type] ?? [];
+    for (const field of fields) {
+      const values = token as unknown as Record<string, unknown>;
+      if (typeof values[field] === 'string') values[field] = math.unprotect(values[field]);
+    }
+  });
+  const sanitized = sanitizeHtml(marked.parser(tokens, { renderer, gfm: true }), {
     allowedTags: sanitizeHtml.defaults.allowedTags.concat([
       'img',
       'audio',
@@ -227,7 +138,14 @@ export function rich(
     },
     allowProtocolRelative: false,
   });
-  return restoreMath(sanitized, mathResult.expressions, mathResult.tokenPrefix);
+  return math.replace(sanitized, ({ source: tex, displayMode }) =>
+    katex.renderToString(tex, {
+      displayMode,
+      throwOnError: false,
+      trust: false,
+      output: 'htmlAndMathml',
+    }),
+  );
 }
 function questionHtml(
   question: Question,

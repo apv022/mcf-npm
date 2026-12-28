@@ -7,10 +7,10 @@ import { parse } from 'yaml';
 import { compile, compileSingleFile } from '../src/compiler.js';
 import type { Diagnostic } from '../src/model.js';
 import { validateCapabilityDeclaration, validatePackage } from '../src/package.js';
-import { parseLesson11, parseQuestion11 } from '../src/parser11.js';
+import { context, parseLesson11, parseQuestion11 } from '../src/parser11.js';
 import { parseMcfYaml } from '../src/yaml-profile.js';
 
-const spec = process.env.MCF_SPEC_ROOT ?? path.resolve('../mcf-spec');
+const spec = process.env.MCF_SPEC_ROOT ?? path.resolve('test/vendor/mcf-spec');
 const fixture = (...parts: string[]) => path.join(spec, ...parts);
 
 async function yaml(file: string): Promise<any> {
@@ -53,7 +53,7 @@ test('canonical question and activity matrices', async () => {
   const questionCases = (await yaml(fixture('conformance/question-cases.yaml'))).cases;
   for (const item of questionCases) {
     const issues: Diagnostic[] = [];
-    parseQuestion11(item.question, `${item.id}.mcf`, issues);
+    parseQuestion11(item.question, { ctx: context({ issues }), file: `${item.id}.mcf` });
     const codes = issues.map((entry) => entry.code);
     if (item.valid)
       assert.equal(
@@ -71,10 +71,10 @@ test('canonical question and activity matrices', async () => {
     const header = Object.entries(item.activity)
       .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
       .join('\n');
-    parseLesson11(
+    await parseLesson11(
       `---\nid: lesson\ntitle: Lesson\n---\n\n:::mcf-activity\n${header}\n:::\n\nContent.\n\n:::mcf-end\n`,
       `${item.id}.mcf`,
-      issues,
+      context({ issues }),
     );
     const codes = issues.map((entry) => entry.code);
     if (item.valid)

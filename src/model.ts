@@ -1,4 +1,4 @@
-export type McfVersion = '1.0' | '1.1';
+export type McfVersion = '1.0' | '1.1' | '1.2-rc.1';
 export type PackageKind = 'course' | 'module' | 'lesson' | 'question_bank' | 'asset_collection';
 export type Severity = 'error' | 'warning' | 'info';
 export type Evaluation = 'automatic' | 'manual' | 'completion' | 'ungraded';
@@ -11,7 +11,12 @@ export type QuestionType =
   | 'essay'
   | 'open_response'
   | 'matching'
-  | 'ordering';
+  | 'ordering'
+  | 'expression'
+  | 'matrix'
+  | 'manipulative'
+  | 'observation'
+  | 'code';
 export type ActivityType = 'notes' | 'practice' | 'assessment' | 'assignment';
 export type ExtensionMap = Record<string, { required: boolean; data: unknown }>;
 
@@ -43,6 +48,37 @@ export interface TextItem {
   text: string;
   feedback?: string;
 }
+export type Tolerance = number | { absolute?: number; relative?: number };
+export type ParameterValues = Record<string, number | boolean>;
+/** Feedback for a typical error; `answer` has the form of the question's own answer. */
+export interface FeedbackCase {
+  answer: unknown;
+  feedback: string;
+  tolerance?: Tolerance;
+}
+export interface ExpressionVariable {
+  id: string;
+  minimum: number;
+  maximum: number;
+  integer?: boolean;
+}
+export interface ManipulativeCheck {
+  expression: string | boolean;
+  feedback?: string;
+  weight?: number;
+}
+export interface ObservationColumn {
+  id: string;
+  label: string;
+  type?: 'number' | 'text';
+  unit?: string;
+  expression?: string | number;
+}
+export interface CodeTest {
+  input?: string;
+  expected: string;
+  description?: string;
+}
 export interface QuestionReference {
   bank: string;
   question: string;
@@ -58,7 +94,7 @@ export interface Question {
   items?: TextItem[];
   answer?: unknown;
   answers?: string[];
-  tolerance?: number | { absolute?: number; relative?: number };
+  tolerance?: Tolerance;
   unit?: string;
   normalization?: {
     trim?: boolean;
@@ -79,9 +115,82 @@ export interface Question {
   minimum_sentences?: number;
   keywords?: string[];
   minimum_keywords?: number;
+  /** MCF 1.2: a figure of the lesson that is shown with the question. */
+  figure?: string;
+  feedback_cases?: FeedbackCase[];
+  /** `expression` */
+  variables?: ExpressionVariable[];
+  equivalence?: 'exact' | 'constant';
+  /** `matrix` */
+  row_labels?: string[];
+  column_labels?: string[];
+  /** `manipulative` */
+  checks?: ManipulativeCheck[];
+  /** `observation` */
+  columns?: ObservationColumn[];
+  minimum_rows?: number;
+  /** `code` */
+  language?: string;
+  starter?: string;
+  solution?: string;
+  tests?: CodeTest[];
   extensions?: ExtensionMap;
   source_reference?: QuestionReference;
 }
+/** A `mcf-figure` mapping as authored. `mcf-npm/interactive` interprets it. */
+export interface Figure {
+  id: string;
+  title?: string;
+  description: string;
+  caption?: string;
+  parameters?: Array<{ id: string; label: string; [field: string]: unknown }>;
+  definitions?: Array<{ id: string; [field: string]: unknown }>;
+  datasets?: Array<{
+    id: string;
+    columns: string[];
+    rows?: Array<Array<number | null>>;
+    source?: string;
+  }>;
+  model?: { [field: string]: unknown };
+  views: Array<{
+    type: string;
+    marks?: Array<{ type: string; source?: string }>;
+    [field: string]: unknown;
+  }>;
+  observations?: unknown[];
+  fallback?: FigureFallback;
+  extensions?: ExtensionMap;
+}
+export interface FigureFallback {
+  image?: string;
+  text?: string;
+  table?: { columns: string[]; rows: Array<Array<number | string>> };
+}
+/** A `mcf-steps` mapping as authored. */
+export interface Steps {
+  id: string;
+  title: string;
+  introduction?: string;
+  steps: Step[];
+  conclusion?: string;
+  extensions?: ExtensionMap;
+}
+export interface Step {
+  id: string;
+  title?: string;
+  content: string;
+  hint?: string;
+  /** A question as authored, without defaults; it never has `points` or `required`. */
+  check?: Partial<Question> & Pick<Question, 'id' | 'type' | 'prompt'>;
+  figure?: { id: string; set: ParameterValues };
+}
+/** The body of an activity in order (MCF 1.2, Appendix A). */
+export type Block =
+  | { kind: 'markdown'; content: string }
+  | { kind: 'question'; id: string }
+  | { kind: 'question_ref'; bank: string; question: string }
+  | { kind: 'figure'; figure: Figure }
+  | { kind: 'steps'; steps: Steps };
 export interface Submission {
   modes: Array<'text' | 'file' | 'url'>;
   minimum_files?: number;
@@ -102,6 +211,8 @@ export interface Activity {
   content: string;
   questions: Question[];
   question_references?: QuestionReference[];
+  /** MCF 1.2 only. */
+  blocks?: Block[];
   extensions?: ExtensionMap;
   [metadata: string]: unknown;
 }
@@ -205,6 +316,8 @@ export interface LessonPackage extends PackageBase {
 export interface QuestionBankPackage extends PackageBase {
   kind: 'question_bank';
   entry: string;
+  /** The header of the bank file. */
+  bank?: { id: string; title: string; description?: string; extensions?: ExtensionMap };
   questions: Question[];
 }
 export interface AssetCollectionPackage extends PackageBase {

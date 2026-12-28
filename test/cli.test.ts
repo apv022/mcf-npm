@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 const cli = path.resolve('dist/src/cli.js');
-const spec = process.env.MCF_SPEC_ROOT ?? path.resolve('../mcf-spec');
+const spec = process.env.MCF_SPEC_ROOT ?? path.resolve('test/vendor/mcf-spec');
 function run(...args: string[]) {
   return spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
 }
@@ -23,7 +23,7 @@ test('CLI expected-version, JSON diagnostics, inspect, and capabilities', () => 
 
   const declaration = run('capabilities');
   assert.equal(declaration.status, 0, declaration.stderr);
-  assert.deepEqual(JSON.parse(declaration.stdout).mcf_versions, ['1.0', '1.1']);
+  assert.deepEqual(JSON.parse(declaration.stdout).mcf_versions, ['1.0', '1.1', '1.2-rc.1']);
 });
 
 test('CLI reports unsupported required extensions with its dedicated status', async () => {

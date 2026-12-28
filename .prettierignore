@@ -1,0 +1,7 @@
+dist
+node_modules
+courses
+.browser-courses
+test/vendor
+src/schemas11.ts
+src/schemas12.ts
