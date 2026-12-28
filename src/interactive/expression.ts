@@ -509,20 +509,22 @@ export class Machine {
   }
 }
 
+const NOTHING: ReadonlySet<string> = new Set();
+
 export interface DatasetValues {
   columns: readonly string[];
   /** `null` marks a missing entry. */
   rows: readonly (readonly (number | null)[])[];
 }
 export type Entry =
-  | { kind: 'value'; type: ValueType; read: Fn; timeDependent?: boolean }
+  | { kind: 'value'; type: ValueType; read: Fn; uses: ReadonlySet<string> }
   | {
       kind: 'function';
       type: ValueType;
       args: readonly number[];
       /** Spends its own cost. */
       body: Fn;
-      timeDependent?: boolean;
+      uses: ReadonlySet<string>;
     }
   | { kind: 'dataset'; data: DatasetValues };
 
@@ -541,10 +543,10 @@ export class Scope {
     return this;
   }
   /** Declares a value kept in a slot and returns the slot. */
-  variable(name: string, type: ValueType = 'number', timeDependent = false): number {
+  variable(name: string, type: ValueType = 'number', uses: ReadonlySet<string> = NOTHING): number {
     const slot = this.machine.slot();
     const slots = this.machine.slots;
-    this.declare(name, { kind: 'value', type, read: () => slots[slot]!, timeDependent });
+    this.declare(name, { kind: 'value', type, read: () => slots[slot]!, uses });
     return slot;
   }
   find(name: string): Entry | undefined {
@@ -560,7 +562,8 @@ export class Scope {
 
 export interface Compiled {
   type: ValueType;
-  timeDependent: boolean;
+  /** The names that `Entry.uses` of everything it refers to contains. */
+  uses: ReadonlySet<string>;
   /** Runs without a budget of its own; the cost has been counted. */
   fn: Fn;
   /** Runs with the budget of one expression. */
@@ -600,12 +603,12 @@ export function compile(
     if (want && type !== want) throw typeFault(type, want, { start: 0, end: 0 });
     const constant = Number(source);
     const fn = () => constant;
-    return { type, timeDependent: false, fn, evaluate: fn, constant };
+    return { type, uses: NOTHING, fn, evaluate: fn, constant };
   }
   const parsed = typeof source === 'string' ? parseExpression(source) : source;
   const { machine } = scope;
   const { slots } = machine;
-  let timeDependent = false;
+  const uses = new Set<string>();
 
   const need = (part: Part, type: ValueType, at: Expr): Part => {
     if (part.type !== type) throw typeFault(part.type, type, at);
@@ -690,7 +693,7 @@ export function compile(
       case 'name': {
         const entry = names.find(expr.name);
         if (entry?.kind === 'value') {
-          timeDependent ||= entry.timeDependent === true;
+          for (const use of entry.uses) uses.add(use);
           return { type: entry.type, fn: entry.read, cost: 1 };
         }
         if (entry)
@@ -932,7 +935,7 @@ export function compile(
         { name },
       );
     arity(expr, entry.args.length);
-    timeDependent ||= entry.timeDependent === true;
+    for (const use of entry.uses) uses.add(use);
     const parts = args.map((arg) => number(arg, names));
     const cost = parts.reduce((total, part) => total + part.cost, 1);
     const { body } = entry;
@@ -977,7 +980,7 @@ export function compile(
   const fn = root.constant === undefined ? block(root) : root.fn;
   return {
     type: root.type,
-    timeDependent,
+    uses,
     fn,
     evaluate: root.constant === undefined ? () => machine.run(fn) : fn,
     constant: root.constant,
@@ -1020,16 +1023,16 @@ export function compileDefinition(
   definition: DefinitionSource,
   scope: Scope,
   /** Wraps the reader of a value, for caching. */
-  cache: (read: Fn, timeDependent: boolean) => Fn = (read) => read,
-): Entry {
+  cache: (read: Fn, uses: ReadonlySet<string>) => Fn = (read) => read,
+): Entry & { kind: 'value' | 'function' } {
   if (!definition.arguments) {
-    const { type, evaluate, timeDependent } = compile(definition.expression, scope);
-    return { kind: 'value', type, read: cache(evaluate, timeDependent), timeDependent };
+    const { type, evaluate, uses } = compile(definition.expression, scope);
+    return { kind: 'value', type, read: cache(evaluate, uses), uses };
   }
   const inner = scope.child();
   const args = definition.arguments.map((name) => inner.variable(name));
-  const { type, fn, timeDependent } = compile(definition.expression, inner);
-  return { kind: 'function', type, args, body: fn, timeDependent };
+  const { type, fn, uses } = compile(definition.expression, inner);
+  return { kind: 'function', type, args, body: fn, uses };
 }
 
 // -------------------------------------------------------------------------- one-off use

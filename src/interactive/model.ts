@@ -175,6 +175,9 @@ export function valueOf(field: Field): FieldValue {
   );
 }
 
+/** Stands in `uses` for `t` and the states. */
+export const TIME = '@time';
+
 export interface CompiledRepeat {
   slot: number;
   from: Fn;
@@ -182,6 +185,8 @@ export interface CompiledRepeat {
 }
 export interface CompiledMark {
   source: MarkSource;
+  /** The parameters that the mark depends on, and `TIME`. */
+  uses: ReadonlySet<string>;
   repeat?: CompiledRepeat;
   when?: Fn;
   value?: Fn;
@@ -241,6 +246,8 @@ export class FigureProgram {
   private readonly parameterSlots = new Map<string, number>();
   private readonly datasets = new Map<string, DatasetValues>();
   private readonly valueDefinitions: { read: Fn; path: Path }[] = [];
+  /** Collects what the expressions of the mark being compiled refer to. */
+  private used = new Set<string>();
   private readonly broken = new Set<string>();
   private readonly initial: Fn[] = [];
   private readonly advance: Fn[] = [];
@@ -266,15 +273,20 @@ export class FigureProgram {
       this.initialScope.declare(id, { kind: 'dataset', data });
     }
     for (const { id, type, value } of figure.parameters ?? []) {
-      const slot = this.scope.variable(id, type === 'boolean' ? 'boolean' : 'number');
+      const slot = this.scope.variable(
+        id,
+        type === 'boolean' ? 'boolean' : 'number',
+        new Set([id]),
+      );
       this.initialScope.declare(id, this.scope.find(id)!);
       slots[slot] = Number(value);
       this.parameterSlots.set(id, slot);
     }
     if (figure.model) {
-      this.timeSlot = this.scope.variable('t', 'number', true);
+      const time = new Set([TIME]);
+      this.timeSlot = this.scope.variable('t', 'number', time);
       for (const { id } of figure.model.state)
-        this.stateSlots.push(this.scope.variable(id, 'number', true));
+        this.stateSlots.push(this.scope.variable(id, 'number', time));
     }
     this.compileDefinitions();
     this.compileModel();
@@ -301,7 +313,9 @@ export class FigureProgram {
   }
   private build(source: unknown, scope: Scope, want: ValueType, path: Path): Fn {
     try {
-      return compile(source as string | number | boolean, scope, want).evaluate;
+      const { evaluate, uses } = compile(source as string | number | boolean, scope, want);
+      for (const use of uses) this.used.add(use);
+      return evaluate;
     } catch (error) {
       this.fault(error, path);
       return () => NaN;
@@ -324,7 +338,8 @@ export class FigureProgram {
     (this.figure.definitions ?? []).forEach((definition, index) => {
       const path = ['definitions', index, 'expression'];
       try {
-        const entry = compileDefinition(definition, this.scope, (read, timeDependent) => {
+        const entry = compileDefinition(definition, this.scope, (read, uses) => {
+          const timeDependent = uses.has(TIME);
           let stamp = 0;
           let value = NaN;
           return () => {
@@ -338,8 +353,7 @@ export class FigureProgram {
         });
         this.scope.declare(definition.id, entry);
         if (entry.kind === 'value') this.valueDefinitions.push({ read: entry.read, path });
-        if (entry.kind !== 'dataset' && !entry.timeDependent)
-          this.initialScope.declare(definition.id, entry);
+        if (!entry.uses.has(TIME)) this.initialScope.declare(definition.id, entry);
       } catch (error) {
         this.fault(error, path);
         this.broken.add(definition.id);
@@ -376,7 +390,9 @@ export class FigureProgram {
   }
 
   private compileMark(source: MarkSource, path: Path): CompiledMark {
-    const mark: CompiledMark = { source, fields: {}, slots: [] };
+    const uses = (this.used = new Set<string>());
+    if (source.type === 'trajectory') uses.add(TIME);
+    const mark: CompiledMark = { source, uses, fields: {}, slots: [] };
     let outer = this.scope;
     if (source.repeat) [mark.repeat, outer] = this.compileRepeat(source.repeat, path);
     if (source.when !== undefined)
@@ -515,6 +531,10 @@ export class FigureProgram {
     this.setParameters(
       Object.fromEntries((this.figure.parameters ?? []).map(({ id, value }) => [id, value])),
     );
+  }
+  /** Changes whenever parameters, `t`, or states got new values by `setParameters` or `setCursor`. */
+  get stamp(): string {
+    return `${this.parameterStamp}/${this.cursor}`;
   }
   /** Set while the figure showed a result that a limit cut off. */
   get limit(): LimitReason | null {
