@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { countSentences, countWords, evaluateEssay, keywordMatches } from '../src/reader/essays.js';
 
-test('word counting splits trimmed text on whitespace', () => {
+test('words are split at white space and punctuation', () => {
   assert.equal(countWords('  one\n two\tthree  '), 3);
+  assert.equal(countWords("don't re-do it"), 5);
   assert.equal(countWords(''), 0);
 });
 test('sentence counting follows terminal punctuation rules', () => {
   assert.equal(countSentences('One. Two? Three!'), 3);
-  assert.equal(countSentences('One. Final fragment'), 2);
+  assert.equal(countSentences('One. Final fragment'), 1);
 });
 test('keywords use case-insensitive whole words and normalized phrases', () => {
   assert.equal(

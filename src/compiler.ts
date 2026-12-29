@@ -2,7 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import type { Course, Lesson } from './model.js';
+import { parseCsv } from './interactive/model.js';
+import type { Course, Figure, Lesson } from './model.js';
 import { parseCourse } from './package.js';
 import type { ParseOptions } from './package.js';
 export {
@@ -10,6 +11,7 @@ export {
   parseCourse,
   parsePackage,
   parsePackageSet,
+  validateCapabilities,
   validateCapabilityDeclaration,
   validatePackage,
 } from './package.js';
@@ -19,8 +21,13 @@ export type {
   ParseOptions,
   ValidationResult,
 } from './package.js';
+export { evaluateResponse } from './evaluate.js';
+export type { EvaluateOptions, ResponseResult, ResponseStatus } from './evaluate.js';
+export { fallbacksOf, lessonFeatures, packageFeatures } from './features.js';
+export type { FeatureSet } from './features.js';
+import { isRemoteReference, referencedFiles } from './references.js';
 import { escape, lessonBody, page } from './render.js';
-import { isRemoteReference, markdownReferences } from './references.js';
+import { figuresOf, interactiveLesson, needsRuntime } from './render12.js';
 
 const require = createRequire(import.meta.url);
 const readerRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../reader');
@@ -48,41 +55,59 @@ async function copyDir(source: string, target: string) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
 }
+/** Package-relative paths of every local file that the pages of a course show or link to. */
+function courseFiles(course: Course): Set<string> {
+  const files = new Set(uniqueLessons(course).flatMap((lesson) => referencedFiles(course, lesson)));
+  if (course.cover && !isRemoteReference(course.cover)) files.add(course.cover);
+  return files;
+}
 async function copyReferencedFiles(course: Course, target: string): Promise<void> {
-  if (course.cover && !/^https?:/i.test(course.cover)) {
-    const source = path.resolve(course.root, course.cover);
-    await fs.mkdir(path.dirname(path.join(target, course.cover)), { recursive: true });
-    await fs.copyFile(source, path.join(target, course.cover));
-  }
-  for (const lesson of course.chapters.flatMap((chapter) => chapter.lessons)) {
-    const fields = lesson.activities.flatMap((activity) => [
-      activity.content,
-      ...activity.questions.flatMap((question) => [
-        question.prompt,
-        question.hint ?? '',
-        question.explanation ?? '',
-        ...(question.options ?? []).map((option) => option.text),
-      ]),
-    ]);
-    for (const content of fields) {
-      for (const { href: reference } of markdownReferences(content)) {
-        if (isRemoteReference(reference)) continue;
-        const declared = reference.startsWith('asset:')
-          ? course.assets?.find((asset) => asset.id === reference.slice(6))?.source
-          : undefined;
-        if (reference.startsWith('asset:') && !declared) continue;
-        const source = declared
-          ? path.join(course.root, declared)
-          : path.resolve(path.dirname(path.join(course.root, lesson.source)), reference);
-        const relative = path.relative(course.root, source);
-        if (!relative.startsWith('..') && !path.isAbsolute(relative)) {
-          await fs.mkdir(path.dirname(path.join(target, relative)), { recursive: true });
-          await fs.copyFile(source, path.join(target, relative));
-        }
-      }
-    }
+  for (const file of courseFiles(course)) {
+    await fs.mkdir(path.dirname(path.join(target, file)), { recursive: true });
+    await fs.copyFile(path.join(course.root, file), path.join(target, file));
   }
 }
+type Rows = Record<string, Array<Array<number | null>>>;
+/** The rows of the CSV datasets of every figure, so that pages need not fetch files. */
+async function datasetRows(course: Course): Promise<Map<Figure, Rows>> {
+  const result = new Map<Figure, Rows>();
+  for (const figure of uniqueLessons(course).flatMap(figuresOf)) {
+    const rows: Rows = {};
+    for (const { id, columns, source } of figure.datasets ?? []) {
+      if (source === undefined) continue;
+      const file = source.startsWith('asset:')
+        ? course.assets!.find((asset) => asset.id === source.slice(6))!.source
+        : source;
+      rows[id] = parseCsv(await fs.readFile(path.join(course.root, file), 'utf8'), columns);
+    }
+    if (Object.keys(rows).length) result.set(figure, rows);
+  }
+  return result;
+}
+/** The script that starts a page: course data, and for 1.2 what the runtime needs. */
+function pageData(
+  course: Course,
+  lessons: Lesson[],
+  rows: Map<Figure, Rows>,
+  resolveAsset?: (relative: string) => string | undefined,
+): string {
+  const json = (value: unknown) => JSON.stringify(value, null, 2).replace(/</g, '\\u003c');
+  const blocks = needsRuntime(course)
+    ? `\nwindow.MCF_LESSONS = ${JSON.stringify(
+        Object.fromEntries(
+          lessons.map((lesson) => [
+            lesson.id,
+            interactiveLesson(lesson, course, (figure) => rows.get(figure), resolveAsset),
+          ]),
+        ),
+      ).replace(/</g, '\\u003c')};`
+    : '';
+  return `<script>
+window.MCF_COURSE = ${json(data(course, false))};${blocks}
+</script>`;
+}
+const playerFile = (course: Course) =>
+  path.join(readerRoot, needsRuntime(course) ? 'player12.js' : 'player.js');
 async function canonicalPath(value: string): Promise<string> {
   const absolute = path.resolve(value);
   let cursor = absolute;
@@ -124,8 +149,11 @@ async function assertSafeStandaloneOutput(source: string, output: string): Promi
   if (contains(await canonicalPath(source), await canonicalPath(output)))
     throw new Error('Standalone output must not be inside the source course package.');
 }
-function data(course: Course) {
+/** The course as JSON. Pages leave out the blocks, whose text is in the content already. */
+function data(course: Course, blocks = true) {
   const lessons = uniqueLessons(course);
+  const activities = (lesson: Lesson) =>
+    blocks ? lesson.activities : lesson.activities.map(({ blocks: _, ...activity }) => activity);
   const packageMetadata: Record<string, unknown> = { ...course };
   for (const key of ['root', 'diagnostics', 'sourceType', 'chapters', 'sourceKind'])
     delete packageMetadata[key];
@@ -138,13 +166,13 @@ function data(course: Course) {
       lessons: c.lessons.map((l) => ({
         ...l,
         source: undefined,
-        activities: l.activities,
+        activities: activities(l),
       })),
     })),
     lessons: lessons.map((l) => ({
       ...l,
       source: undefined,
-      activities: l.activities,
+      activities: activities(l),
     })),
   };
 }
@@ -178,7 +206,13 @@ ${chapter.lessons
   </nav>
 </aside>`;
 }
-function lessonPage(course: Course, lesson: Lesson, index: number, all: Lesson[]): string {
+function lessonPage(
+  course: Course,
+  lesson: Lesson,
+  index: number,
+  all: Lesson[],
+  rows: Map<Figure, Rows>,
+): string {
   const prev = all[index - 1],
     next = all[index + 1];
   const body = `<div class="course-shell">
@@ -204,9 +238,7 @@ ${lessonBody(lesson, course)}
   </div>
 </main>
 </div>
-<script>
-window.MCF_COURSE = ${JSON.stringify(data(course), null, 2).replace(/</g, '\\u003c')};
-</script>`;
+${pageData(course, [lesson], rows)}`;
   return page(
     `${lesson.title} · ${course.title}`,
     course.language,
@@ -302,35 +334,8 @@ async function dataUrl(file: string): Promise<string> {
 }
 async function standaloneAssets(course: Course): Promise<Map<string, string>> {
   const assets = new Map<string, string>();
-  const referenced = new Set<string>();
-  if (course.cover && !isRemoteReference(course.cover)) referenced.add(course.cover);
-  for (const lesson of course.chapters.flatMap((chapter) => chapter.lessons)) {
-    const fields = lesson.activities.flatMap((activity) => [
-      activity.content,
-      ...activity.questions.flatMap((question) => [
-        question.prompt,
-        question.hint ?? '',
-        question.explanation ?? '',
-        ...(question.options ?? []).map((option) => option.text),
-      ]),
-    ]);
-    for (const field of fields)
-      for (const { href } of markdownReferences(field)) {
-        if (isRemoteReference(href)) continue;
-        const declared = href.startsWith('asset:')
-          ? course.assets?.find((asset) => asset.id === href.slice(6))?.source
-          : undefined;
-        if (href.startsWith('asset:') && !declared) continue;
-        const absolute = declared
-          ? path.join(course.root, declared)
-          : path.resolve(path.dirname(path.join(course.root, lesson.source)), href);
-        referenced.add(path.relative(course.root, absolute).split(path.sep).join('/'));
-      }
-  }
-  for (const relative of referenced) {
-    const file = path.join(course.root, relative);
-    assets.set(relative, await dataUrl(file));
-  }
+  for (const file of courseFiles(course))
+    assets.set(file, await dataUrl(path.join(course.root, file)));
   return assets;
 }
 async function inlineStandalone(
@@ -354,12 +359,15 @@ async function inlineStandalone(
     katexFonts.set(`fonts/${file}`, await dataUrl(path.join(katexRoot, 'fonts', file)));
   }
   for (const [relative, url] of katexFonts) katexStyles = katexStyles.split(relative).join(url);
-  const player = await fs.readFile(path.join(readerRoot, 'player.js'), 'utf8');
+  const player = (await fs.readFile(playerFile(course), 'utf8')).replace(
+    /<\/script/gi,
+    '<\\/script',
+  );
   return html
     .replace(/<link rel="stylesheet" href="[^"]+">\s*/g, '')
     .replace(/<script src="[^"]+"><\/script>\s*/g, '')
-    .replace('</head>', `<style>${styles}</style><style>${katexStyles}</style></head>`)
-    .replace('</body>', `<script>${player}</script></body>`);
+    .replace('</head>', () => `<style>${styles}</style><style>${katexStyles}</style></head>`)
+    .replace(/<\/body>(?![\s\S]*<\/body>)/, () => `<script>${player}</script></body>`);
 }
 
 function standaloneSidebar(course: Course): string {
@@ -397,7 +405,7 @@ ${lessonBody(lesson, course, resolveAsset)}
     )
     .join('\n');
   const body = `<style>.standalone-lesson{display:none}.standalone-lesson.active{display:block}</style><div class="course-shell standalone"><div>${standaloneSidebar(course)}</div><main class="main"><div class="lesson"><section class="standalone-overview"><h1>${escape(course.title)}</h1><p>${escape(course.description ?? '')}</p><p>${escape((course.authors ?? []).join(', '))}</p></section>${sections}<div class="badge hidden"><div class="badge-mark">✓</div><h2>${kindLabel(course)[0].toUpperCase() + kindLabel(course).slice(1)} complete</h2><p>${escape(course.title)}</p><p>Completed <span data-completion-date></span></p></div></div></main></div>
-<script>window.MCF_COURSE = ${JSON.stringify(data(course), null, 2).replace(/</g, '\\u003c')};</script>`;
+${pageData(course, lessons, await datasetRows(course), resolveAsset)}`;
   const styles = await readerStyles();
   const katexStyles = await fs.readFile(path.join(katexRoot, 'katex.min.css'), 'utf8');
   const html = page(
@@ -426,7 +434,7 @@ export async function compile(
   const courseData = data(course);
   await write(path.join(staging, 'course.json'), JSON.stringify(courseData, null, 2) + '\n');
   await write(path.join(staging, 'styles.css'), await readerStyles());
-  await fs.copyFile(path.join(readerRoot, 'player.js'), path.join(staging, 'player.js'));
+  await fs.copyFile(playerFile(course), path.join(staging, 'player.js'));
   await fs.mkdir(path.join(staging, 'katex'), { recursive: true });
   await fs.copyFile(
     path.join(katexRoot, 'katex.min.css'),
@@ -436,10 +444,11 @@ export async function compile(
   await copyDir(path.join(course.root, 'assets'), path.join(staging, 'assets'));
   await copyReferencedFiles(course, staging);
   const all = uniqueLessons(course);
+  const rows = await datasetRows(course);
   for (const [i, lesson] of all.entries())
     await write(
       path.join(staging, 'lessons', `${lesson.id}.html`),
-      lessonPage(course, lesson, i, all),
+      lessonPage(course, lesson, i, all, rows),
     );
   const overview = `<div class="course-shell">
 ${sidebar(course)}
@@ -464,9 +473,7 @@ ${sidebar(course)}
   </div>
 </main>
 </div>
-<script>
-window.MCF_COURSE = ${JSON.stringify(courseData, null, 2).replace(/</g, '\\u003c')};
-</script>`;
+${pageData(course, [], rows)}`;
   await write(
     path.join(staging, 'index.html'),
     page(course.title, course.language, overview, 'styles.css', 'player.js', 'katex/katex.min.css'),

@@ -24,6 +24,12 @@ export interface QuestionDefinition {
   minimum_sentences?: number;
   keywords?: string[];
   minimum_keywords?: number;
+  minimum_rows?: number;
+  figure?: string;
+  feedback_cases?: Array<{ feedback: string }>;
+  checks?: Array<{ feedback?: string }>;
+  columns?: Array<{ id: string; expression?: string | number }>;
+  starter?: string;
 }
 export interface ActivityDefinition {
   id: string;
@@ -42,7 +48,7 @@ export interface ActivityDefinition {
   questions: QuestionDefinition[];
 }
 export interface CourseDefinition {
-  mcf: '1.0' | '1.1';
+  mcf: '1.0' | '1.1' | '1.2-rc.1';
   id: string;
   version?: string;
   kind: 'course' | 'module' | 'lesson';

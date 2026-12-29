@@ -2,15 +2,13 @@ import path from 'node:path';
 import { marked, Renderer } from 'marked';
 import sanitizeHtml from 'sanitize-html';
 import katex from 'katex';
+import { escape } from './html.js';
 import { protectMath } from './math.js';
 import type { Course, Lesson, Question } from './model.js';
+import { decodeReferences, localTarget } from './references.js';
+import { figureAnchor, figureHtml, RUNTIME_TYPES, stepsHtml } from './render12.js';
 
-export function escape(value: unknown): string {
-  return String(value ?? '').replace(
-    /[&<>'"]/g,
-    (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[x]!,
-  );
-}
+export { escape };
 function safeUrl(url: string): string {
   return /^(?:https?:|mailto:|data:|#|\.\.\/)/i.test(url) ? url : '#';
 }
@@ -29,13 +27,16 @@ function localUrl(
     source = asset.source;
     packageRelative = true;
   }
+  const suffix = packageRelative ? '' : (/[?#].*$/s.exec(source)?.[0] ?? '');
   const absolute = packageRelative
     ? path.join(course.root, source)
-    : path.resolve(path.dirname(path.join(course.root, lesson.source)), source);
+    : path.resolve(path.dirname(path.join(course.root, lesson.source)), localTarget(source));
   const relative = path.relative(course.root, absolute).split(path.sep).join('/');
-  return relative && !relative.startsWith('..')
-    ? (resolveAsset?.(relative) ?? `../${relative}`)
-    : '#';
+  if (!relative || relative.startsWith('..')) return '#';
+  return (
+    resolveAsset?.(relative) ??
+    `../${relative.split('/').map(encodeURIComponent).join('/')}${suffix}`
+  );
 }
 export function youtubeVideoId(source: string): string | undefined {
   if (/^youtube:[A-Za-z0-9_-]+$/.test(source)) return source.slice(8);
@@ -79,8 +80,9 @@ export function rich(
   const math = protectMath(input, course.mcf !== '1.0' && course.mcf !== '1.1');
   const renderer = new Renderer();
   renderer.image = ({ href, title, text }) =>
-    `<img src="${escape(safeUrl(localUrl(href, lesson, course, resolveAsset)))}" alt="${escape(text)}"${title ? ` title="${escape(title)}"` : ''}>`;
-  renderer.link = ({ href, title, tokens }) => {
+    `<img src="${escape(safeUrl(localUrl(decodeReferences(href), lesson, course, resolveAsset)))}" alt="${escape(text)}"${title ? ` title="${escape(title)}"` : ''}>`;
+  renderer.link = ({ href: written, title, tokens }) => {
+    const href = decodeReferences(written);
     const url = /^(?:https?:|mailto:|#)/i.test(href)
       ? href
       : safeUrl(localUrl(href, lesson, course, resolveAsset));
@@ -116,7 +118,6 @@ export function rich(
     ]),
     allowedAttributes: {
       ...sanitizeHtml.defaults.allowedAttributes,
-      '*': ['data-mcf-question'],
       img: ['src', 'alt', 'title', 'loading'],
       audio: ['src', 'controls', 'preload'],
       video: ['src', 'controls', 'preload'],
@@ -124,7 +125,13 @@ export function rich(
       a: ['href', 'target', 'rel', 'class'],
       code: ['class'],
       span: ['class', 'aria-hidden'],
-      div: ['class', 'data-mcf-question'],
+      div: [
+        'class',
+        'data-mcf-question',
+        'data-mcf-question-ref',
+        'data-mcf-figure',
+        'data-mcf-steps',
+      ],
     },
     allowedSchemes: ['http', 'https', 'mailto'],
     // Standalone compilation injects trusted compiler-produced data URLs only
@@ -186,19 +193,41 @@ function questionHtml(
           `<li class="ordering-item" data-ordering-item="${escape(item.id)}"><span>${rich(item.text, lesson, course, resolveAsset)}</span><span class="ordering-actions"><button type="button" data-move="up" aria-label="Move ${escape(item.text)} up">Move up</button><button type="button" data-move="down" aria-label="Move ${escape(item.text)} down">Move down</button></span></li>`,
       )
       .join('\n')}</ol>`;
+  else if (RUNTIME_TYPES.has(question.type))
+    // Section 33.2, rule 4: the runtime puts the input here.
+    control =
+      '<p class="mcf-static-note">This question can be answered only where scripts run.</p>';
   else
-    control = `<div class="text-with-unit"><input class="text-response" type="${question.type === 'numeric' ? 'number' : 'text'}" ${question.type === 'numeric' ? 'step="any"' : ''} aria-label="Response">${question.unit ? `<span class="unit">${escape(question.unit)}</span>` : ''}</div>`;
+    control = `<div class="text-with-unit"><input class="text-response" type="text" ${question.type === 'numeric' ? 'inputmode="decimal" autocomplete="off"' : ''} aria-label="Response">${question.unit ? `<span class="unit">${escape(question.unit)}</span>` : ''}</div>`;
+  // Shown by the reader when the response calls for it (Section 15).
+  const authored = [
+    ...(question.responses ?? []).map((item) => [`response:${item.id}`, item.feedback]),
+    ...(question.feedback_cases ?? []).map((item, index) => [`case:${index}`, item.feedback]),
+    ...(question.checks ?? []).map((item, index) => [`check:${index}`, item.feedback]),
+  ]
+    .filter(([, text]) => text)
+    .map(
+      ([key, text]) =>
+        `<div class="response-feedback hidden" data-feedback="${escape(key)}">${rich(text!, lesson, course, resolveAsset)}</div>`,
+    )
+    .join('');
   const rubric =
     question.rubric &&
     ((lesson.rubrics ?? []).find((item) => item.id === question.rubric) ??
       (course.rubrics ?? []).find((item) => item.id === question.rubric));
   return `<section class="question" data-id="${escape(question.id)}" data-type="${escape(question.type)}">
   <div class="prompt">${rich(question.prompt, lesson, course, resolveAsset)}</div>
+  ${question.figure ? `<p class="question-figure"><a href="#${escape(figureAnchor(lesson, question.figure))}">See the figure</a></p>` : ''}
   <div class="responses">${control}</div>
   <div class="question-actions">${question.hint ? '<button class="hint-button" type="button">Hint</button>' : ''}${assessment ? '' : `<button class="check-button" type="button">${question.evaluation === 'manual' || question.evaluation === 'ungraded' ? 'Submit response' : question.evaluation === 'completion' || question.type === 'essay' || question.type === 'open_response' ? 'Check completion' : 'Check answer'}</button>`}</div>
   ${question.hint ? `<div class="hint hidden">${rich(question.hint, lesson, course, resolveAsset)}</div>` : ''}
   <div class="feedback" aria-live="polite"></div>
-  ${question.explanation ? `<div class="explanation hidden">${rich(question.explanation, lesson, course, resolveAsset)}</div>` : ''}
+  ${authored ? `<div class="authored-feedback" aria-live="polite">${authored}</div>` : ''}
+  ${
+    question.explanation || question.solution
+      ? `<div class="explanation hidden">${question.solution ? `<p>Solution:</p><pre><code>${escape(question.solution)}</code></pre>` : ''}${question.explanation ? rich(question.explanation, lesson, course, resolveAsset) : ''}</div>`
+      : ''
+  }
   ${question.evaluation === 'manual' ? '<p class="evaluation-fallback">This response requires manual evaluation. The static reader saves the response but does not assign correctness.</p>' : ''}
   ${question.evaluation === 'ungraded' ? '<p class="evaluation-fallback">This ungraded response is saved without correctness evaluation.</p>' : ''}
   ${rubric ? rubricHtml(rubric, lesson, course, resolveAsset) : ''}
@@ -248,12 +277,40 @@ export function lessonBody(
 ): string {
   return lesson.activities
     .map((activity) => {
-      let body = rich(activity.content, lesson, course, resolveAsset);
-      for (const q of activity.questions)
-        body = body.replace(
-          `<div data-mcf-question="${q.id}"></div>`,
-          questionHtml(q, lesson, course, activity.type === 'assessment', resolveAsset),
-        );
+      // An HTML block ends at a blank line, so text next to a placeholder needs one.
+      let body = rich(
+        activity.content.replace(
+          /^<div data-mcf-(?:question|question-ref|figure|steps)="[^"]*"><\/div>$/gm,
+          '\n$&\n',
+        ),
+        lesson,
+        course,
+        resolveAsset,
+      );
+      const insert = (name: string, id: string, html: string) => {
+        body = body.replace(`<div data-mcf-${name}="${id}"></div>`, () => html);
+      };
+      for (const q of activity.questions) {
+        const reference = q.source_reference;
+        const html = questionHtml(q, lesson, course, activity.type === 'assessment', resolveAsset);
+        if (reference) insert('question-ref', `${reference.bank}:${reference.question}`, html);
+        else insert('question', q.id, html);
+      }
+      for (const block of activity.blocks ?? [])
+        if (block.kind === 'figure')
+          insert('figure', block.figure.id, figureHtml(block.figure, lesson, course, resolveAsset));
+        else if (block.kind === 'steps')
+          insert(
+            'steps',
+            block.steps.id,
+            stepsHtml(
+              block.steps,
+              lesson,
+              course,
+              (check) => questionHtml(check, lesson, course, false, resolveAsset),
+              resolveAsset,
+            ),
+          );
       const typeLabel =
         activity.type === 'notes' ? '' : `<span class="eyebrow">${escape(activity.type)}</span>`;
       return `<section class="activity" data-activity="${escape(activity.id)}" data-type="${activity.type}">

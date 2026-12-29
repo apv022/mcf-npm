@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { validateCapabilities, validatePackage } from '../src/package.js';
 import { evaluateResponse } from '../src/evaluate.js';
+import { downlevel, writePackage } from '../src/downlevel.js';
 import { fallbacksOf, lessonFeatures } from '../src/features.js';
 import { parseLabel } from '../src/interactive/label.js';
 import type { Diagnostic, Figure } from '../src/model.js';
@@ -132,4 +134,25 @@ test('1.2 text cases: label text, counting, normalization, and scalars', async (
 test('1.2 capability documents', async () => {
   for (const item of (await read('capability-cases.yaml')).cases)
     assert.equal((await validateCapabilities(item.value)).length === 0, item.valid, item.id);
+});
+
+test('1.2 downlevel writer: valid 1.1 packages, the expected text, and the report', async () => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'mcf-downlevel-'));
+  for (const [index, item] of (await read('suite.yaml')).downlevel.entries()) {
+    const { files, report } = await downlevel(path.join(spec, item.input));
+    const output = path.join(folder, String(index));
+    await writePackage(files, output);
+    const result = await validatePackage(output, { expectedVersion: '1.1' });
+    assert.equal(result.valid, true, `${item.input}: ${said(result.diagnostics)}`);
+    if (item.report) assert.deepEqual(report, item.report);
+    if (!item.expected) continue;
+    const expected = await validatePackage(path.join(spec, item.expected));
+    const plain = (value: unknown) =>
+      JSON.parse(
+        JSON.stringify(value, (key, part) =>
+          ['root', 'diagnostics', 'sourceType'].includes(key) ? undefined : part,
+        ),
+      );
+    assert.deepEqual(plain(result.package), plain(expected.package));
+  }
 });

@@ -11,6 +11,7 @@ import type { QuestionDefinition } from '../src/reader/types.js';
 const question = (type: string, answer: unknown, tolerance?: number) => ({
   id: 'q',
   type,
+  ...(type.startsWith('multiple') ? { options: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] } : {}),
   answer,
   tolerance,
   points: 1,

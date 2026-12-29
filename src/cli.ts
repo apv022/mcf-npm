@@ -2,6 +2,8 @@
 import { createRequire } from 'node:module';
 import { Command, Option } from 'commander';
 import { compile, compileSingleFile } from './compiler.js';
+import { downlevel, writePackage } from './downlevel.js';
+import { packageFeatures } from './features.js';
 import type { Diagnostic, McfPackage, McfVersion } from './model.js';
 import { ValidationError } from './model.js';
 import {
@@ -16,7 +18,7 @@ const require = createRequire(import.meta.url);
 const packageJson = require('../../package.json') as { version: string };
 const program = new Command()
   .name('mcf')
-  .description('Validate, inspect, and compile MCF 1.0 and MCF 1.1 packages')
+  .description('Validate, inspect, and compile MCF 1.0, 1.1, and 1.2-rc.1 packages')
   .version(packageJson.version);
 
 type CommonOptions = {
@@ -30,7 +32,7 @@ function common(command: Command, diagnostics = true): Command {
   command
     .addOption(
       new Option('--expected-version <version>', 'require the detected MCF source version').choices(
-        ['1.0', '1.1'],
+        ['1.0', '1.1', '1.2-rc.1'],
       ),
     )
     .option(
@@ -175,15 +177,8 @@ common(program.command('inspect').argument('<package>', 'MCF package directory o
               lessons.flatMap((lesson) => lesson.activities.map((activity) => activity.type)),
             ),
           ],
-          question_types: [
-            ...new Set(
-              lessons.flatMap((lesson) =>
-                lesson.activities.flatMap((activity) =>
-                  activity.questions.map((question) => question.type),
-                ),
-              ),
-            ),
-          ],
+          // Checks in worked examples and referenced bank questions count too.
+          ...packageFeatures(parsed),
           remote_resources: lessons.some((lesson) =>
             lesson.activities.some((activity) => /(?:https:|youtube:)/i.test(activity.content)),
           ),
@@ -251,5 +246,32 @@ common(
       }
     },
   );
+
+program
+  .command('downlevel')
+  .argument('<package>', 'MCF 1.2-rc.1 package directory or .mcf.zip')
+  .requiredOption('-o, --output <directory>', 'new or empty folder for the MCF 1.1 package')
+  .addOption(
+    new Option('--format <format>', 'report output format')
+      .choices(['text', 'json'])
+      .default('text'),
+  )
+  .description('write an MCF 1.1 package; figures become text and new questions are not graded')
+  .action(async (input: string, value: { output: string; format: 'text' | 'json' }) => {
+    try {
+      const { files, report } = await downlevel(input);
+      await writePackage(files, value.output);
+      if (value.format === 'json') console.log(JSON.stringify({ report }, null, 2));
+      else {
+        for (const entry of report)
+          console.log(`${entry.file}: ${entry.type} "${entry.object}" lost: ${entry.lost}`);
+        console.log(
+          `Wrote MCF 1.1 to ${value.output}. Give it a new package version before publishing.`,
+        );
+      }
+    } catch (error) {
+      fail(error, value.format);
+    }
+  });
 
 await program.parseAsync();

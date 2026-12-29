@@ -1,190 +1,163 @@
+import type { Question } from '../model.js';
+import { evaluateBasic, readNumber, type ResponseResult } from '../scoring.js';
 import { evaluateEssay } from './essays.js';
 import type { QuestionDefinition } from './types.js';
+
+/** Evaluates the question types that need the 1.2 runtime; undefined without it. */
+export type Evaluate = (question: Question, response: unknown) => ResponseResult;
+const asQuestion = (question: QuestionDefinition) => question as unknown as Question;
 
 /** Parse a learner number without accepting JavaScript's permissive coercions. */
 export function numericResponse(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
-  if (typeof value !== 'string' || !value.trim()) return;
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) return;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
+  const number = typeof value === 'string' ? readNumber(value) : undefined;
+  return number && number.unit === undefined ? number.value : undefined;
 }
 
 /**
- * The one source of truth for "answered". Structured question types must be
- * complete and internally valid; a non-empty object/array is not sufficient.
+ * The response value of Section 32.1 of MCF 1.2 for what the controls of a question hold:
+ * they give strings, and an empty string where nothing was chosen or typed.
  */
-export function responseComplete(question: QuestionDefinition, value: unknown): boolean {
+export function responseValue(question: QuestionDefinition, value: unknown): unknown {
+  if (value === undefined || value === null || value === '') return null;
   switch (question.type) {
-    case 'multiple_choice':
     case 'true_false':
-      return typeof value === 'string' && value.length > 0;
-    case 'multiple_select':
-      return (
-        Array.isArray(value) &&
-        value.length > 0 &&
-        value.every((id) => typeof id === 'string') &&
-        new Set(value).size === value.length
-      );
-    case 'numeric':
-      return numericResponse(value) !== undefined;
-    case 'short_answer':
-    case 'essay':
-    case 'open_response':
-      return typeof value === 'string' && value.trim().length > 0;
-    case 'matching': {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-      const actual = value as Record<string, unknown>;
-      const ids = (question.premises ?? []).map((item) => item.id);
-      const selected = ids.map((id) => actual[id]);
-      return (
-        ids.length > 0 &&
-        selected.every((id) => typeof id === 'string' && id.length > 0) &&
-        (question.reuse_responses || new Set(selected).size === selected.length)
-      );
+      return value === 'true' ? true : value === 'false' ? false : value;
+    case 'numeric': {
+      if (typeof value !== 'string') return value;
+      if (!value.trim()) return null;
+      const number = readNumber(value);
+      // Other text after the number is a unit only where the question has one.
+      return number && (number.unit === undefined || question.unit !== undefined) ? number : value;
     }
-    case 'ordering': {
-      if (!Array.isArray(value)) return false;
-      const expected = (question.items ?? []).map((item) => item.id);
-      return (
-        value.length === expected.length &&
-        new Set(value).size === value.length &&
-        value.every((id) => typeof id === 'string' && expected.includes(id))
-      );
-    }
+    case 'matching':
+      return typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value as object).filter(([, id]) => id !== ''))
+        : value;
     default:
-      return value !== null && value !== undefined && String(value).trim().length > 0;
+      return value;
   }
+}
+
+export function evaluate(
+  question: QuestionDefinition,
+  value: unknown,
+  extra?: Evaluate,
+): ResponseResult {
+  const response = responseValue(question, value);
+  return (
+    evaluateBasic(asQuestion(question), response) ??
+    extra?.(asQuestion(question), response) ?? {
+      status: response === null ? 'unanswered' : 'pending',
+      fraction: null,
+      feedback: [],
+    }
+  );
+}
+
+/**
+ * The one source of truth for "answered". A matching or ordering response must place every
+ * item; partial ones are scored but are not yet an answer.
+ */
+export function responseComplete(
+  question: QuestionDefinition,
+  value: unknown,
+  extra?: Evaluate,
+): boolean {
+  const { status } = evaluate(question, value, extra);
+  if (status === 'unanswered' || status === 'invalid') return false;
+  if (question.type === 'matching')
+    return (question.premises ?? []).every((item) => !!(value as Record<string, unknown>)[item.id]);
+  if (question.type === 'ordering')
+    return (value as unknown[]).length === (question.items ?? []).length;
+  return true;
 }
 
 /** @deprecated Call responseComplete with the question definition. */
 export function hasResponse(value: unknown): boolean {
   return value !== null && value !== undefined && String(value).trim().length > 0;
 }
-export function evaluateQuestion(question: QuestionDefinition, response: unknown): boolean | null {
-  if (!responseComplete(question, response)) return false;
-  switch (question.type) {
-    case 'multiple_select':
-      return (
-        JSON.stringify([...(response as string[])].sort()) ===
-        JSON.stringify([...(question.answer as string[])].sort())
-      );
-    case 'true_false':
-      return (response === 'true') === question.answer;
-    case 'numeric': {
-      const tolerance =
-        typeof question.tolerance === 'number'
-          ? { absolute: question.tolerance }
-          : (question.tolerance ?? { absolute: 0 });
-      const parsed = numericResponse(response)!;
-      const difference = Math.abs(parsed - Number(question.answer));
-      return (
-        (tolerance.absolute !== undefined && difference <= tolerance.absolute) ||
-        (tolerance.relative !== undefined &&
-          difference <= tolerance.relative * Math.abs(Number(question.answer)))
-      );
-    }
-    case 'short_answer':
-      return (question.answers ?? [String(question.answer)]).some(
-        (answer) =>
-          normalizeAnswer(String(response), question) === normalizeAnswer(answer, question),
-      );
-    case 'essay':
-    case 'open_response':
-      return null;
-    case 'matching': {
-      const expected = question.answer as Record<string, string>;
-      const actual = response as Record<string, string>;
-      return Object.keys(expected).every((key) => actual?.[key] === expected[key]);
-    }
-    case 'ordering':
-      return JSON.stringify(response) === JSON.stringify(question.answer);
-    default:
-      return response === question.answer;
-  }
+/** Whether a response is right; null for a type without a right answer. */
+export function evaluateQuestion(
+  question: QuestionDefinition,
+  response: unknown,
+  extra?: Evaluate,
+): boolean | null {
+  if (question.type === 'essay' || question.type === 'open_response')
+    return responseComplete(question, response) ? null : false;
+  const { status, fraction } = evaluate(question, response, extra);
+  if (status === 'unanswered' || status === 'invalid') return false;
+  return fraction === null ? null : fraction === 1;
 }
-function normalizeAnswer(value: string, question: QuestionDefinition): string {
-  const settings = question.normalization ?? {};
-  if ((settings.unicode ?? 'NFC') !== 'none') value = value.normalize(settings.unicode ?? 'NFC');
-  if (settings.trim ?? true) value = value.trim();
-  if (settings.collapse_whitespace) value = value.replace(/\s+/gu, ' ');
-  if (!(settings.case_sensitive ?? false)) value = value.toLocaleLowerCase();
-  return value;
+export function earnedPoints(
+  question: QuestionDefinition,
+  response: unknown,
+  extra?: Evaluate,
+): number {
+  return (evaluate(question, response, extra).fraction ?? 0) * question.points;
 }
-export function earnedPoints(question: QuestionDefinition, response: unknown): number {
-  if (!responseComplete(question, response)) return 0;
-  if (
-    question.type === 'multiple_choice' &&
-    question.options?.some((option) => option.weight !== undefined)
-  )
-    return (
-      (question.options.find((option) => option.id === response)?.weight ?? 0) * question.points
-    );
-  if (question.scoring === 'partial' && question.type === 'multiple_select') {
-    const selected = new Set(response as string[]);
-    const correct = new Set(question.answer as string[]);
-    const incorrectTotal = (question.options?.length ?? 0) - correct.size;
-    const correctSelected = [...selected].filter((id) => correct.has(id)).length;
-    const incorrectSelected = [...selected].filter((id) => !correct.has(id)).length;
-    return (
-      Math.max(
-        0,
-        correctSelected / correct.size - (incorrectTotal ? incorrectSelected / incorrectTotal : 0),
-      ) * question.points
-    );
-  }
-  if (question.scoring === 'partial' && question.type === 'matching') {
-    const expected = question.answer as Record<string, string>;
-    const actual = response as Record<string, string>;
-    return (
-      (Object.keys(expected).filter((key) => actual?.[key] === expected[key]).length /
-        Object.keys(expected).length) *
-      question.points
-    );
-  }
-  if (question.scoring === 'partial' && question.type === 'ordering') {
-    const expected = question.answer as string[];
-    const actual = response as string[];
-    return (
-      (expected.filter((value, index) => actual?.[index] === value).length / expected.length) *
-      question.points
-    );
-  }
-  return evaluateQuestion(question, response) ? question.points : 0;
-}
+
 export function responseFrom(element: HTMLElement): unknown {
-  if (element.dataset.type === 'matching')
+  const { type } = element.dataset;
+  const inputs = [
+    ...element.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      '.responses input, .responses textarea',
+    ),
+  ];
+  if (type === 'matching')
     return Object.fromEntries(
       [...element.querySelectorAll<HTMLSelectElement>('select[data-premise]')].map((select) => [
         select.dataset.premise!,
         select.value,
       ]),
     );
-  if (element.dataset.type === 'ordering')
+  if (type === 'ordering')
     return [...element.querySelectorAll<HTMLElement>('[data-ordering-item]')].map(
       (item) => item.dataset.orderingItem!,
     );
-  const inputs = [
-    ...element.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input,textarea'),
-  ];
-  if (element.dataset.type === 'multiple_select')
+  if (type === 'multiple_select')
     return inputs
       .filter((input) => input instanceof HTMLInputElement && input.checked)
       .map((input) => input.value);
-  const checked = inputs.find((input) => input instanceof HTMLInputElement && input.checked);
-  return checked?.value ?? inputs[0]?.value ?? '';
+  if (type === 'multiple_choice' || type === 'true_false')
+    return inputs.find((input) => input instanceof HTMLInputElement && input.checked)?.value ?? '';
+  return inputs[0]?.value ?? '';
 }
+
 export function completion(
   question: QuestionDefinition,
   response: unknown,
   requireCorrect: boolean,
+  extra?: Evaluate,
 ): { complete: boolean; correct: boolean | null; feedback: string[] } {
   if (question.type === 'essay' || question.type === 'open_response') {
     const result = evaluateEssay(String(response ?? ''), question);
     return { complete: result.complete, correct: null, feedback: result.feedback };
   }
-  if (!responseComplete(question, response))
-    return { complete: false, correct: null, feedback: ['Add a response first.'] };
-  const correct = evaluateQuestion(question, response);
+  const result = evaluate(question, response, extra);
+  if (result.status === 'complete' || result.status === 'incomplete')
+    return {
+      complete: result.status === 'complete',
+      correct: null,
+      feedback: [
+        result.status === 'complete'
+          ? 'Response saved. Completion requirements met.'
+          : question.type === 'observation'
+            ? `Complete at least ${question.minimum_rows ?? 1} row(s) of the table.`
+            : 'Change the starting program first.',
+      ],
+    };
+  if (!responseComplete(question, response, extra))
+    return {
+      complete: false,
+      correct: null,
+      feedback: [
+        result.message ??
+          (result.status === 'unanswered'
+            ? 'Add a response first.'
+            : 'Complete the response first.'),
+      ],
+    };
+  const correct = result.fraction === null ? null : result.fraction === 1;
   return { complete: requireCorrect ? correct === true : true, correct, feedback: [] };
 }

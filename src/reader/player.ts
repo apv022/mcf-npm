@@ -1,12 +1,7 @@
+import type { ResponseResult } from '../scoring.js';
 import { evaluateEssay } from './essays.js';
 import { wireTransfer } from './import-export.js';
-import {
-  completion,
-  earnedPoints,
-  evaluateQuestion,
-  responseComplete,
-  responseFrom,
-} from './questions.js';
+import * as questions from './questions.js';
 import { refreshProgress } from './progress.js';
 import { loadState, saveState } from './storage.js';
 import type {
@@ -23,9 +18,49 @@ declare global {
     MCF_COURSE: CourseDefinition;
   }
 }
+
+/** What the runtime of MCF 1.2 adds to the player; pages of older courses do without it. */
+export interface Runtime {
+  evaluate(lessonId: string, question: QuestionDefinition, response: unknown): ResponseResult;
+  /** Mounts the input of a question type that the page has no controls for. */
+  mountInput(
+    lessonId: string,
+    question: QuestionDefinition,
+    target: HTMLElement,
+    response: unknown,
+    changed: (response: unknown) => void,
+  ): boolean;
+  /** Questions in worked examples. */
+  checks(lessonId: string): QuestionDefinition[];
+  start(lessonId: string, scope: ParentNode): void;
+}
+let runtime: Runtime | undefined;
+
 const course = window.MCF_COURSE;
 if (location.protocol === 'file:') document.documentElement.classList.add('file-protocol');
 const state: ProgressState = loadState(course);
+/** Evaluation in the lesson at hand, with the types of 1.2 where the runtime is there. */
+const extra: questions.Evaluate = (question, response) =>
+  runtime
+    ? runtime.evaluate(activeLessonId!, question as unknown as QuestionDefinition, response)
+    : { status: response === null ? 'unanswered' : 'pending', fraction: null, feedback: [] };
+const responseComplete = (question: QuestionDefinition, response: unknown) =>
+  questions.responseComplete(question, response, extra);
+const earnedPoints = (question: QuestionDefinition, response: unknown) =>
+  questions.earnedPoints(question, response, extra);
+const evaluateQuestion = (question: QuestionDefinition, response: unknown) =>
+  questions.evaluateQuestion(question, response, extra);
+/** Responses that the inputs of the runtime hold, by the element of the question. */
+const mounted = new WeakMap<HTMLElement, { response: unknown }>();
+const responseFrom = (element: HTMLElement): unknown => {
+  const input = mounted.get(element);
+  return input ? input.response : questions.responseFrom(element);
+};
+/** Questions that are judged by completion conditions instead of an answer. */
+const byCompletion = (question: QuestionDefinition) =>
+  question.type === 'essay' ||
+  question.type === 'open_response' ||
+  question.evaluation === 'completion';
 const lessonId = document.body.dataset.lesson;
 const standalone = document.body.dataset.standalone === 'true';
 let activeLessonId = lessonId || course.lessons[0]?.id;
@@ -121,10 +156,30 @@ function showFeedback(element: HTMLElement, messages: string[], result?: boolean
   output.textContent = messages.join(' ');
   output.className = `feedback ${result === true ? 'correct' : result === false ? 'incorrect' : ''}`;
 }
-function showResponseFeedback(element: HTMLElement, response: unknown): void {
+function showResponseFeedback(
+  element: HTMLElement,
+  question: QuestionDefinition,
+  response: unknown,
+): void {
   const selected = new Set(Array.isArray(response) ? response : [String(response ?? '')]);
   element.querySelectorAll<HTMLElement>('[data-option-feedback]').forEach((node) => {
     node.classList.toggle('hidden', !selected.has(node.dataset.optionFeedback!));
+  });
+  const given = questions.evaluate(question, response, extra).feedback;
+  const used = new Set(
+    question.type === 'matching' ? Object.values((response ?? {}) as Record<string, string>) : [],
+  );
+  element.querySelectorAll<HTMLElement>('[data-feedback]').forEach((node) => {
+    const [kind, name] = node.dataset.feedback!.split(':');
+    const shown =
+      kind === 'response'
+        ? used.has(name)
+        : given.includes(
+            (kind === 'case'
+              ? question.feedback_cases?.[Number(name)]?.feedback
+              : question.checks?.[Number(name)]?.feedback) ?? '',
+          );
+    node.classList.toggle('hidden', !shown);
   });
 }
 function configureMatching(
@@ -215,37 +270,58 @@ function questionState(
     earned: previous?.earned ?? null,
   };
 }
-function wireQuestion(activity: ActivityDefinition, element: HTMLElement): void {
-  const question = activity.questions.find((item) => item.id === element.dataset.id)!;
+function wireQuestion(
+  activity: ActivityDefinition,
+  question: QuestionDefinition,
+  element: HTMLElement,
+): void {
   const stateKey = key(activity, question);
-  restore(element, state.questions[stateKey]?.response);
+  const changed = (response: unknown) => {
+    const previous = state.questions[stateKey];
+    state.questions[stateKey] = questionState(response, previous, true);
+    if (question.type === 'essay' || question.type === 'open_response') {
+      const result = evaluateEssay(String(response), question);
+      showFeedback(
+        element,
+        result.feedback.length ? result.feedback : ['Response saved. Completion requirements met.'],
+        null,
+      );
+      if (activity.type === 'assessment') state.questions[stateKey].complete = result.complete;
+    }
+    persist();
+  };
+  const saved = state.questions[stateKey]?.response;
+  const own: { response: unknown } = { response: saved ?? null };
+  const target = element.querySelector<HTMLElement>('.responses');
+  if (
+    target &&
+    runtime?.mountInput(activeLessonId!, question, target, saved, (response) => {
+      own.response = response;
+      changed(response);
+    })
+  )
+    mounted.set(element, own);
+  else restore(element, saved);
   if (question.type === 'matching') configureMatching(question, element, stateKey);
   if (question.type === 'ordering') configureOrdering(question, element, stateKey);
   element
     .querySelector('.hint-button')
     ?.addEventListener('click', () => element.querySelector('.hint')?.classList.toggle('hidden'));
-  element.querySelectorAll('input,textarea,select').forEach((control) =>
-    control.addEventListener('input', () => {
-      const response = responseFrom(element),
-        previous = state.questions[stateKey];
-      state.questions[stateKey] = questionState(response, previous, true);
-      if (question.type === 'essay' || question.type === 'open_response') {
-        const result = evaluateEssay(String(response), question);
-        showFeedback(
-          element,
-          result.feedback.length
-            ? result.feedback
-            : ['Response saved. Completion requirements met.'],
-          null,
-        );
-        if (activity.type === 'assessment') state.questions[stateKey].complete = result.complete;
-      }
-      persist();
-    }),
-  );
+  if (!mounted.has(element))
+    element
+      .querySelectorAll('input,textarea,select')
+      .forEach((control) =>
+        control.addEventListener('input', () => changed(responseFrom(element))),
+      );
   if (activity.type !== 'assessment')
     element.querySelector('.check-button')?.addEventListener('click', () => {
       const response = responseFrom(element);
+      const judged = questions.evaluate(question, response, extra);
+      if (judged.status === 'invalid') {
+        // The learner is told what is wrong; it does not count as an attempt.
+        showFeedback(element, [judged.message ?? 'This response cannot be read.'], null);
+        return;
+      }
       const nonObjective = question.evaluation === 'manual' || question.evaluation === 'ungraded';
       const result = nonObjective
         ? {
@@ -259,10 +335,11 @@ function wireQuestion(activity: ActivityDefinition, element: HTMLElement): void 
                 ]
               : ['Add a response first.'],
           }
-        : completion(
+        : questions.completion(
             question,
             response,
             activity.type === 'practice' && question.evaluation !== 'completion',
+            extra,
           );
       state.questions[stateKey] = {
         response,
@@ -272,7 +349,7 @@ function wireQuestion(activity: ActivityDefinition, element: HTMLElement): void 
         checked: true,
         earned: result.correct === null ? null : earnedPoints(question, response),
       };
-      if (question.type === 'essay' || question.type === 'open_response')
+      if (byCompletion(question) && !nonObjective)
         showFeedback(
           element,
           result.feedback.length
@@ -285,10 +362,16 @@ function wireQuestion(activity: ActivityDefinition, element: HTMLElement): void 
       else
         showFeedback(
           element,
-          [result.correct ? 'Correct — nicely done.' : 'Not quite. Try again.'],
+          [
+            result.correct
+              ? 'Correct — nicely done.'
+              : judged.status === 'partial'
+                ? `Partly right: ${Math.round(judged.fraction! * 100)}%. Try again.`
+                : 'Not quite. Try again.',
+          ],
           result.correct,
         );
-      showResponseFeedback(element, response);
+      showResponseFeedback(element, question, response);
       element.querySelector('.explanation')?.classList.remove('hidden');
       persist();
     });
@@ -298,8 +381,8 @@ function submitAssessment(activity: ActivityDefinition, container: HTMLElement):
     unmet = selected.filter((question) => {
       if (!question.required) return false;
       const response = state.questions[key(activity, question)]?.response;
-      return question.type === 'essay' || question.type === 'open_response'
-        ? !evaluateEssay(String(response ?? ''), question).complete
+      return byCompletion(question) && question.evaluation !== 'manual'
+        ? !questions.completion(question, response, false, extra).complete
         : !responseComplete(question, response);
     });
   if (unmet.length) {
@@ -321,11 +404,10 @@ function submitAssessment(activity: ActivityDefinition, container: HTMLElement):
         checked: false,
         earned: null,
       };
-    } else if (question.type === 'essay' || question.type === 'open_response') {
-      const essay = evaluateEssay(String(response ?? ''), question);
+    } else if (byCompletion(question)) {
       state.questions[itemKey] = {
         response,
-        complete: essay.complete,
+        complete: questions.completion(question, response, false, extra).complete,
         correct: null,
         attempted: true,
         checked: false,
@@ -351,12 +433,15 @@ function submitAssessment(activity: ActivityDefinition, container: HTMLElement):
       ?.classList.remove('hidden');
     showResponseFeedback(
       container.querySelector<HTMLElement>(`[data-id="${CSS.escape(question.id)}"]`)!,
+      question,
       response,
     );
   }
   const pendingManual = selected.some(
     (question) =>
-      (question.evaluation === 'manual' || question.type === 'essay') && question.required,
+      (question.evaluation === 'manual' ||
+        (question.type === 'essay' && question.evaluation !== 'completion')) &&
+      question.required,
   );
   const score = possible ? earned / possible : 0,
     passed =
@@ -381,6 +466,32 @@ function findQuestion(
     const question = activity.questions.find((item) => item.id === id);
     if (question) return { activity, question };
   }
+}
+/** The larger of the thresholds that are defined, and 1 when none is (Section 17). */
+function passed(
+  activity: ActivityDefinition,
+  question: QuestionDefinition | undefined,
+  minimum: number | undefined,
+): boolean {
+  if (question) {
+    const answered = state.questions[key(activity, question)];
+    const { fraction } = questions.evaluate(question, answered?.response, extra);
+    return !!answered?.checked && fraction !== null && fraction >= (minimum ?? 1);
+  }
+  const threshold = Math.max(minimum ?? -1, activity.passing_score ?? -1);
+  const needed = threshold < 0 ? 1 : threshold;
+  if (activity.type === 'assessment') {
+    const result = state.assessments[key(activity)];
+    return (
+      !!result?.submitted && !result.pendingManual && result.possible > 0 && result.score >= needed
+    );
+  }
+  const scored = selectedQuestions(activity).filter(
+    (item) => (item.evaluation ?? 'automatic') === 'automatic' && item.points > 0,
+  );
+  const earned = scored.map((item) => state.questions[key(activity, item)]?.earned ?? 0);
+  const possible = scored.reduce((sum, item) => sum + item.points, 0);
+  return possible > 0 && earned.reduce((sum, value) => sum + value, 0) / possible >= needed;
 }
 function conditionMet(condition: CompletionCondition): boolean {
   const activity = condition.activity
@@ -414,10 +525,7 @@ function conditionMet(condition: CompletionCondition): boolean {
         ? !!state.questions[`${activityKey}:submission`]?.complete
         : !!assessment?.submitted;
     case 'passed':
-      return (
-        assessment?.passed === true &&
-        (condition.minimum_score === undefined || assessment.score >= condition.minimum_score)
-      );
+      return passed(activity, question, condition.minimum_score);
     case 'manually_marked_complete':
       return !!state.manualCompletions[questionKey ?? activityKey];
   }
@@ -530,24 +638,34 @@ function initializeActivities(scope: ParentNode, lessonId: string): void {
   activeLessonId = lessonId;
   lesson = course.lessons.find((item) => item.id === lessonId);
   if (!lesson) return;
+  runtime?.start(lessonId, scope);
   for (const activityElement of scope.querySelectorAll<HTMLElement>('.activity')) {
     const activity = lesson?.activities?.find(
       (item) => item.id === activityElement.dataset.activity,
     );
     if (!activity) continue;
     const order = chooseQuestions(activity),
-      questions = activityElement.querySelector('.questions');
+      container = activityElement.querySelector('.questions');
     for (const id of order) {
       const element = activityElement.querySelector<HTMLElement>(
         `.question[data-id="${CSS.escape(id)}"]`,
       );
       if (element) {
-        questions?.append(element);
-        wireQuestion(activity, element);
+        // Authored order stays in the text; only a changed order or selection moves questions.
+        if (activity.randomize) container?.append(element);
+        wireQuestion(
+          activity,
+          activity.questions.find((item) => item.id === id)!,
+          element,
+        );
       }
     }
     activityElement.querySelectorAll<HTMLElement>('.question').forEach((element) => {
-      if (!order.includes(element.dataset.id!)) element.remove();
+      if (element.closest('[data-mcf-steps]')) {
+        // Checks are formative: they are answered here and count nowhere.
+        const check = runtime?.checks(lessonId).find((item) => item.id === element.dataset.id);
+        if (check) wireQuestion({ ...activity, type: 'notes' }, check, element);
+      } else if (!order.includes(element.dataset.id!)) element.remove();
     });
     activityElement.querySelector('.notes-complete')?.addEventListener('click', () => {
       state.manualCompletions[key(activity)] = true;
@@ -565,11 +683,15 @@ function initializeActivities(scope: ParentNode, lessonId: string): void {
   activeLessonId = previousId;
   lesson = previousLesson;
 }
-if (standalone)
-  for (const section of document.querySelectorAll<HTMLElement>('.standalone-lesson')) {
-    const id = section.dataset.lesson;
-    if (id) initializeActivities(section, id);
-  }
-else if (activeLessonId) initializeActivities(document, activeLessonId);
-wireTransfer(course, () => state);
-updateCompletion();
+/** Start the player. Pages that need the runtime of MCF 1.2 pass it. */
+export function startPlayer(extension?: Runtime): void {
+  runtime = extension;
+  if (standalone)
+    for (const section of document.querySelectorAll<HTMLElement>('.standalone-lesson')) {
+      const id = section.dataset.lesson;
+      if (id) initializeActivities(section, id);
+    }
+  else if (activeLessonId) initializeActivities(document, activeLessonId);
+  wireTransfer(course, () => state);
+  updateCompletion();
+}

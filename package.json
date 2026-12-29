@@ -1,7 +1,7 @@
 {
   "name": "mcf-npm",
-  "version": "1.1.0",
-  "description": "Validator and static course compiler for MCF 1.0 and MCF 1.1",
+  "version": "1.2.0-rc.1",
+  "description": "Validator, evaluator, and static course compiler for MCF 1.0, 1.1, and the 1.2-rc.1 candidate",
   "type": "module",
   "main": "./dist/src/compiler.js",
   "types": "./dist/src/compiler.d.ts",
@@ -26,16 +26,32 @@
       "types": "./dist/src/render.d.ts",
       "import": "./dist/src/render.js"
     },
+    "./evaluate": {
+      "types": "./dist/src/evaluate.d.ts",
+      "import": "./dist/src/evaluate.js"
+    },
+    "./features": {
+      "types": "./dist/src/features.d.ts",
+      "import": "./dist/src/features.js"
+    },
+    "./downlevel": {
+      "types": "./dist/src/downlevel.d.ts",
+      "import": "./dist/src/downlevel.js"
+    },
+    "./interactive": {
+      "types": "./dist/src/interactive/runtime.d.ts",
+      "import": "./dist/src/interactive/runtime.js"
+    },
     "./package.json": "./package.json"
   },
   "bin": {
     "mcf": "./dist/src/cli.js"
   },
   "files": [
-    "dist/src/*.js",
-    "dist/src/*.d.ts",
+    "dist/src",
     "dist/reader",
     "docs",
+    "AGENTS.md",
     "CHANGELOG.md",
     "README.md",
     "LICENSE"
@@ -78,15 +94,13 @@
     "katex": "^0.16.22",
     "marked": "^16.1.1",
     "sanitize-html": "^2.17.0",
-    "yaml": "^2.9.0",
-    "yauzl": "^3.4.0"
+    "yaml": "^2.9.0"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",
     "@types/katex": "^0.16.7",
     "@types/node": "^24.0.13",
     "@types/sanitize-html": "^2.16.0",
-    "@types/yauzl": "^3.4.0",
     "esbuild": "^0.25.6",
     "eslint": "^9.31.0",
     "playwright": "^1.54.1",
