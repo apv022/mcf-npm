@@ -8,6 +8,7 @@ import { evaluateResponse } from '../src/evaluate.js';
 import { downlevel, writePackage } from '../src/downlevel.js';
 import { fallbacksOf, lessonFeatures } from '../src/features.js';
 import { parseLabel } from '../src/interactive/label.js';
+import { parseCsv } from '../src/interactive/model.js';
 import type { Diagnostic, Figure } from '../src/model.js';
 import { context, parseLesson11, type Context } from '../src/parser11.js';
 import { countText, normalizeText } from '../src/scoring.js';
@@ -108,7 +109,11 @@ test('1.2 evaluation cases', async () => {
 });
 
 test('1.2 text cases: label text, counting, normalization, and scalars', async () => {
-  const { labels, counts, normalization, scalars } = await read('text-cases.yaml');
+  const { labels, counts, normalization, scalars, csv } = await read('text-cases.yaml');
+  for (const item of csv) {
+    if (item.invalid) assert.throws(() => parseCsv(item.text, item.columns), item.id);
+    else assert.deepEqual(parseCsv(item.text, item.columns), item.rows, item.id);
+  }
   for (const item of labels)
     assert.deepEqual(
       parseLabel(item.source).map((run) => [run.script, run.text]),
@@ -144,7 +149,17 @@ test('1.2 downlevel writer: valid 1.1 packages, the expected text, and the repor
     await writePackage(files, output);
     const result = await validatePackage(output, { expectedVersion: '1.1' });
     assert.equal(result.valid, true, `${item.input}: ${said(result.diagnostics)}`);
-    if (item.report) assert.deepEqual(report, item.report);
+    if (item.report)
+      assert.deepEqual(
+        report.map(({ file, object, type }) => ({ file, object, type })),
+        item.report,
+      );
+    for (const [file, bytes] of files)
+      if (file.endsWith('.yaml')) {
+        const text = new TextDecoder().decode(bytes);
+        const strict = parseYaml(text, file, [], undefined, { strictScalars: true });
+        assert.deepEqual(parseYaml(text, file, []).value, strict.value, file);
+      }
     if (!item.expected) continue;
     const expected = await validatePackage(path.join(spec, item.expected));
     const plain = (value: unknown) =>

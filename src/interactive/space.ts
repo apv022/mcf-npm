@@ -159,6 +159,7 @@ export class SpaceView implements View {
           const [x0, x1] = range('x') as [number, number];
           const [y0, y1] = range('y') as [number, number];
           const f = fields['expression'] as () => number;
+          program.machine.charge((GRID + 1) ** 2);
           const nodes: P3[] = [];
           for (let row = 0; row <= GRID; row++)
             for (let column = 0; column <= GRID; column++) {

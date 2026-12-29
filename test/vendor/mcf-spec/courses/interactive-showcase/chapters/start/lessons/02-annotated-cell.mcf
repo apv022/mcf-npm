@@ -60,14 +60,14 @@ The two energy jobs form a loop. What one part gives off, the other takes in:
 id: energy-loop
 title: "Matter goes round, energy goes through"
 description: >-
-  A flow diagram. Light enters the chloroplast. The chloroplast passes sugar and oxygen to the mitochondrion, which passes
-  carbon dioxide and water back. From the mitochondrion, usable energy goes to the work of the cell and finally leaves as heat.
+  A flow diagram with a loop between chloroplast and mitochondrion, in which matter goes round. Energy enters the loop as light and
+  leaves it as heat.
 views:
   - type: flow
     direction: right
     nodes:
       - {id: light, text: Light, shape: terminal}
-      - {id: chloroplast, text: Chloroplast, detail: "Photosynthesis: $6\\,CO_2 + 6\\,H_2O \\to C_6H_{12}O_6 + 6\\,O_2$"}
+      - {id: chloroplast, text: Chloroplast, detail: "Photosynthesis: $\\mathrm{6\\,CO_2 + 6\\,H_2O \\to C_6H_{12}O_6 + 6\\,O_2}$"}
       - {id: mitochondrion, text: Mitochondrion, detail: "Respiration: the same equation from right to left, in many small steps."}
       - {id: work, text: Work of the cell}
       - {id: heat, text: Heat, shape: terminal}
@@ -86,7 +86,8 @@ fallback:
 ```
 
 Follow the dashed arrow: atoms return and are used again. No arrow returns from *heat*: energy passes through once.
-That is why the leaf needs light every day but not new carbon atoms from the soil.
+That is why the leaf needs new light every day, while the same atoms can go round many times. A plant that grows does need more
+carbon than the loop returns. It takes it from the air as carbon dioxide, not from the soil.
 
 :::mcf-end
 
@@ -123,7 +124,7 @@ type: multiple_choice
 prompt: "At night, a leaf cell"
 options:
   - {id: stops, text: "does nothing, because there is no light.", feedback: "Mitochondria do not need light. A cell without usable energy dies within hours."}
-  - {id: respires, text: "takes in oxygen and gives off carbon dioxide.", feedback: "Yes. Only the lower half of the loop is running."}
+  - {id: respires, text: "takes in oxygen and gives off carbon dioxide.", feedback: "Yes. Only the mitochondrion's part of the loop is running."}
   - {id: reversed, text: "runs its chloroplasts backwards.", feedback: "Sugar is broken down in a different part of the cell, not in the chloroplast."}
 answer: respires
 ```

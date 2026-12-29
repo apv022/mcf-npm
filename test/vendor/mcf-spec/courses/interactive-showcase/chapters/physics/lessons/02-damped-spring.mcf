@@ -108,7 +108,6 @@ checks:
   - {expression: "ratio >= 0.999", feedback: "The mass still swings past the rest position."}
   - {expression: "ratio <= 1.1", feedback: "No overshoot, but it creeps. Less friction would be faster."}
 answer: {c: 4}
-scoring: partial
 explanation: "For $m = 1$ and $k = 4$ the ratio is 1 at $c = 2\\sqrt{4} = 4$."
 ```
 

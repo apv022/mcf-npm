@@ -111,7 +111,7 @@ checks:
   - {expression: "abs(tau - 30) < 0.1", feedback: "The time constant is not $30$ ms."}
 answer: {R: 7.5, C: 4}
 scoring: partial
-explanation: "$R = \\tau/C = 30\\ \\text{ms} / 4\\ \\text{µF} = 7.5\\ \\text{kΩ}$."
+explanation: "$R = \\tau/C = 30\\ \\mathrm{ms} / 4\\ \\mu\\mathrm{F} = 7.5\\ \\mathrm{k}\\Omega$."
 ```
 
 ```mcf-question
@@ -124,7 +124,7 @@ hint: "How large is the voltage of an empty capacitor?"
 feedback_cases:
   - {answer: 0, feedback: "The current is zero at the *end*. At first nothing pushes back."}
   - {answer: 27, feedback: "Divide the voltage by the resistance."}
-explanation: "$U_C = 0$, so $I = 9\\ \\text{V} / 3\\ \\text{kΩ} = 3$ mA."
+explanation: "$U_C = 0$, so $I = 9\\ \\mathrm{V} / 3\\ \\mathrm{k}\\Omega = 3$ mA."
 ```
 
 ```mcf-question

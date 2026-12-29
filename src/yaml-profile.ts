@@ -1,4 +1,13 @@
-import { LineCounter, isAlias, isMap, isNode, parseDocument, visit, type Document } from 'yaml';
+import {
+  LineCounter,
+  isAlias,
+  isCollection,
+  isMap,
+  isNode,
+  parseDocument,
+  visit,
+  type Document,
+} from 'yaml';
 import type { Diagnostic, SourceLocation } from './model.js';
 
 export type Data = Record<string, unknown>;
@@ -63,11 +72,28 @@ export function parseYaml(
   try {
     return readYaml(source, file, issues, code, options);
   } catch (error) {
-    // Deep nesting ends in a RangeError, which is a fault of the source.
-    issues.push(diagnostic(code, file, `YAML cannot be read: ${(error as Error).message}`));
+    // Deep nesting ends in a RangeError: a fault of the source before 1.2, which has a limit.
+    const refused = options.strictScalars && error instanceof RangeError;
+    issues.push(
+      refused
+        ? tooDeep(file)
+        : diagnostic(code, file, `YAML cannot be read: ${(error as Error).message}`),
+    );
     return { value: undefined, valid: false, locate: () => ({ line: 1 }) };
   }
 }
+
+/** Section 4 of MCF 1.2: 32 levels must be read; deeper ones may be refused. */
+const MAX_DEPTH = 64;
+const tooDeep = (file: string, location?: SourceLocation) =>
+  diagnostic(
+    'MCF_SECURITY_POLICY_REJECTED',
+    file,
+    `Lists and mappings are nested more than ${MAX_DEPTH} levels deep.`,
+    'error',
+    undefined,
+    location,
+  );
 
 function readYaml(
   source: string,
@@ -118,6 +144,10 @@ function readYaml(
       : {}),
   });
   if (document.errors.length) {
+    if (options.strictScalars && document.errors.some((e) => e.code === 'RESOURCE_EXHAUSTION')) {
+      issues.push(tooDeep(file));
+      return failed;
+    }
     for (const error of document.errors)
       fail(
         error.message,
@@ -127,8 +157,16 @@ function readYaml(
     return failed;
   }
   let fault: { message: string; range?: [number, number, number] | null } | undefined;
-  visit(document, (_key, node) => {
+  let deep: SourceLocation | undefined;
+  visit(document, (_key, node, path) => {
     if (!isNode(node)) return;
+    // The path also has the document and the pairs of mappings.
+    if (options.strictScalars && isCollection(node) && path.length > MAX_DEPTH) {
+      if (path.filter(isCollection).length >= MAX_DEPTH) {
+        deep = position(node.range?.[0] ?? 0);
+        return visit.BREAK;
+      }
+    }
     const report = (message: string) => void (fault ??= { message, range: node.range });
     if (isAlias(node) || ('anchor' in node && node.anchor))
       report('Anchors and aliases are not allowed.');
@@ -141,6 +179,10 @@ function readYaml(
         if (name === '<<') report('Merge keys are not allowed.');
       }
   });
+  if (deep) {
+    issues.push(tooDeep(file, deep));
+    return failed;
+  }
   if (fault) return fail(fault.message, fault.range ? position(fault.range[0]) : undefined);
   const value = document.toJS({ maxAliasCount: 0 });
   if (!jsonCompatible(value))

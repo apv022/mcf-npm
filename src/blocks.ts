@@ -58,11 +58,14 @@ export type LineKind =
 export class BlockScanner {
   /** The open fence of this level, not one inside a list item or a block quote. */
   fence?: Fence;
+  /** The fence that the last line opened, at this level or inside a container. */
+  opened?: Fence;
   private htmlEnd?: RegExp | 'blank';
   private paragraph = false;
   private container?: { quote: boolean; indent: number; blocks: BlockScanner; empty: boolean };
 
   push(line: string): LineKind {
+    this.opened = undefined;
     if (this.fence) {
       if (!closesFence(line, this.fence)) return { kind: 'code' };
       this.fence = undefined;
@@ -85,13 +88,13 @@ export class BlockScanner {
     const fence = openingFence(line);
     if (fence) {
       this.paragraph = false;
-      this.fence = fence;
+      this.fence = this.opened = fence;
       return { kind: 'open', fence };
     }
     if (text[0] === '>') {
       this.paragraph = false;
       this.container = { quote: true, indent: 0, blocks: new BlockScanner(), empty: false };
-      this.container.blocks.push(quoteContent(text, width));
+      this.inside(quoteContent(text, width));
       return { kind: 'other' };
     }
     if (/^(?:#{1,6}(?:[ \t]|$)|(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$)/.test(text)) {
@@ -119,20 +122,26 @@ export class BlockScanner {
     const container = this.container!;
     if (container.quote) {
       if (width <= 3 && text[0] === '>') {
-        container.blocks.push(quoteContent(text, width));
+        this.inside(quoteContent(text, width));
         return true;
       }
     } else if (!text) {
       // A list item cannot begin with two blank lines.
       if (container.empty) return false;
-      container.blocks.push('');
+      this.inside('');
       return true;
     } else if (width >= container.indent) {
       container.empty = false;
-      container.blocks.push(outdent(line, container.indent));
+      this.inside(outdent(line, container.indent));
       return true;
     }
     return !!text && container.blocks.inParagraph() && !startsBlock(line, text, width);
+  }
+
+  private inside(line: string): void {
+    const { blocks } = this.container!;
+    blocks.push(line);
+    this.opened = blocks.opened;
   }
 
   private inParagraph(): boolean {
@@ -155,7 +164,7 @@ export class BlockScanner {
       blocks: new BlockScanner(),
       empty: !rest.trim(),
     };
-    this.container.blocks.push(outdent(rest, padding, after));
+    this.inside(outdent(rest, padding, after));
     return true;
   }
 }

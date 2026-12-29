@@ -1171,6 +1171,8 @@ export class PlaneView implements View {
     const { left, top, width, height } = this;
     const columns = Math.max(61, Math.min(110, Math.round(width / 6)));
     const rows = Math.max(41, Math.min(90, Math.round(height / 6)));
+    // The samples and the search for every level; the expression counts for itself.
+    program.machine.charge(columns * rows * (1 + mark.source.levels!.length));
     const values = new Float64Array(columns * rows);
     for (let row = 0; row < rows; row++) {
       const y = this.unscale(this.y, 1 - row / (rows - 1));
@@ -1217,6 +1219,7 @@ export class PlaneView implements View {
     const fy = fields['y'] as () => number;
     const columns = source.columns ?? 15;
     const rows = source.rows ?? 11;
+    program.machine.charge(columns * rows);
     const cellX = this.width / columns;
     const cellY = this.height / rows;
     const perX = this.width / (this.x.maximum - this.x.minimum);

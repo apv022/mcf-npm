@@ -11,7 +11,7 @@ id: drag-notes
 title: "When air pushes back"
 :::
 
-Without air, a ball flies along a parabola and goes farthest when thrown at $45°$. Air pushes against the motion with a force that grows with the square of the speed. The acceleration is
+Without air, a ball flies along a parabola and goes farthest when thrown at $45°$, if it lands at the height where it started. Air pushes against the motion with a force that grows with the square of the speed. The acceleration is
 
 $$
 a_x = -c\,v\,v_x, \qquad a_y = -g - c\,v\,v_y, \qquad v = \sqrt{v_x^2 + v_y^2},
@@ -130,7 +130,7 @@ columns:
   - {id: c, label: "Drag", unit: 1/m, expression: "c"}
   - {id: angle, label: "Angle", unit: degrees, expression: "angle"}
   - {id: distance, label: "Distance", unit: m, expression: "x"}
-explanation: "Without drag the best angle is $45°$. It gets smaller as the drag grows: about $40°$ for $0.01$, $38°$ for $0.02$, and $35°$ for $0.05$."
+explanation: "Without drag the best angle is $45°$. It gets smaller as the drag grows: about $40°$ for $0.01$, $38°$ for $0.02$, and $36°$ for $0.05$. Near the best angle the distance hardly changes, so your values may differ by a degree or two."
 ```
 
 ```mcf-question

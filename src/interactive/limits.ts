@@ -12,6 +12,7 @@ export const LIMITS = {
   csv_bytes: 4194304,
   views: 8,
   marks: 100,
+  axis_ticks: 100,
   repeat_copies: 500,
   view_copies: 2000,
   points: 200,
@@ -29,9 +30,16 @@ export const LIMITS = {
   loop_terms: 10000,
   expression_operations: 1000000,
   steps: 50,
+  feedback_cases: 20,
   expression_variables: 8,
   matrix_rows: 20,
   matrix_columns: 20,
   manipulative_checks: 20,
   observation_columns: 12,
 } as const;
+
+/**
+ * What drawing a figure once may cost, in operations. Section 35 asks readers for a bound of
+ * their own of at least 10,000,000. The run of a model is not part of it.
+ */
+export const DRAWING_OPERATIONS = 20_000_000;

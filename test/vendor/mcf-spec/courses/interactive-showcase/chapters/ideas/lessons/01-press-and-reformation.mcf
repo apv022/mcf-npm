@@ -33,9 +33,9 @@ Read the events in order and look for the one that does *not* fit the simple sto
 
 ```mcf-figure
 id: press-timeline
-title: "Two centuries of reform and print"
+title: "A century and a half of reform and print"
 description: >-
-  A timeline from 1370 to 1560. Jan Hus and his followers call for reform between about 1402 and 1436, before printing with movable type in Europe. Gutenberg's Bible appears about 1455. Presses spread through Europe until 1500. Luther's
+  A timeline from 1402 to 1555. Jan Hus and his followers call for reform between about 1402 and 1436, before printing with movable type in Europe. Gutenberg's Bible appears about 1455. Presses spread through Europe until 1500. Luther's
   theses follow in 1517, his German New Testament in 1522, and the Peace of Augsburg in 1555.
 views:
   - type: timeline
@@ -63,14 +63,13 @@ fallback:
 
 A century before Luther, Jan Hus had said many of the same things, and a movement followed him without a single printed page. So the press was not *necessary* for a reform movement. But the Hussites stayed in Bohemia, and Luther's ideas were everywhere within a few years. Perhaps the press explains not the *beginning* but the *reach*.
 
-An argument map makes such a line of thought visible. Read it from the bottom up and test every arrow: does the lower statement really give a reason for the upper one?
+An argument map makes such a line of thought visible. Test every arrow: does the statement where it starts really say something for, or against, the one where it ends?
 
 ```mcf-figure
 id: argument
 title: "An argument, taken apart"
 description: >-
-  An argument map. The main claim, that print turned a local protest into a European movement, is supported by two reasons: Luther's writings spread faster than authorities could react, and people without Latin could read them. The case of Hus is an objection to a stronger claim.
-  A reply says that the objection concerns the beginning of a movement, not its reach.
+  An argument map with one main claim about print and the Reformation. Two reasons support it, one objection speaks against it, and a reply limits what follows from the objection.
 views:
   - type: flow
     direction: down

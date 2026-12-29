@@ -21,7 +21,7 @@ $$
 id: euler-flow
 title: "The method as a flowchart"
 description: >-
-  A flowchart. Start with y and t. As long as t is smaller than the end time: compute the slope, move y by step size times slope, move t by the step size, and ask again. When the end is reached, stop.
+  A flowchart with one loop. Each round takes one straight step along the slope, and a question before every round decides whether the end time has been reached.
 views:
   - type: flow
     nodes:
@@ -111,7 +111,6 @@ checks:
   - {expression: "growth > -0.001", feedback: "The values change sign."}
   - {expression: "d > 0.46", feedback: "This works, but a larger step works as well."}
 answer: {d: 0.5}
-scoring: partial
 explanation: "The factor $1 - 2d$ must not be negative: $d \\le \\frac12$."
 ```
 

@@ -114,7 +114,7 @@ test('conformance: expression, reference, and evaluation faults of figures', () 
   ]);
   /** Cases that a check of shapes decides before a figure is compiled. */
   const shape =
-    /^(model-(mixes|end|cursor|without)|state-named|edge-to|(parameters|definitions|datasets|dataset-columns|observations|choices|views|marks|table-columns|points|flow|timeline|circuit|states|time-steps)-)/;
+    /^(faults-in-two|name-t-beside|tick-|model-(is-a|mixes|end|cursor|without)|state-named|edge-to|(parameters|definitions|datasets|dataset-columns|observations|choices|views|marks|table-columns|points|flow|timeline|circuit|states|time-steps)-)/;
   let checked = 0;
   for (const item of [
     ...conformance('figure-cases.yaml').cases,

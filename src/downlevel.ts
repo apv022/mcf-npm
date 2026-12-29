@@ -2,7 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { stringify } from 'yaml';
-import { closesFence, openingFence, type Fence } from './blocks.js';
+import { BlockScanner } from './blocks.js';
 import { readLesson, type BodyFence } from './lesson-grammar.js';
 import type {
   Activity,
@@ -16,7 +16,7 @@ import type {
 import { ValidationError } from './model.js';
 import { validatePackage } from './package.js';
 import { equal } from './schema.js';
-import { evaluationOf } from './scoring.js';
+import { evaluationOf, isBlank } from './scoring.js';
 import { diagnostic, parseYaml } from './yaml-profile.js';
 
 export interface DownlevelEntry {
@@ -54,7 +54,7 @@ const longestRun = (text: string) =>
   Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
 function codeSpan(text: string): string {
   const ticks = '`'.repeat(longestRun(text) + 1);
-  const space = /^`|`$/.test(text) ? ' ' : '';
+  const space = /^[` ]|[` ]$/.test(text) ? ' ' : '';
   return `${ticks}${space}${text}${space}${ticks}`;
 }
 function codeBlock(text: string, info = ''): string {
@@ -63,30 +63,40 @@ function codeBlock(text: string, info = ''): string {
 }
 const trimmed = (text: string) => text.replace(/\s+$/u, '');
 
-/** Inserted text must not look like a container marker or an MCF fence. */
-function safeLines(text: string): string {
-  let fence: Fence | undefined;
-  return text
-    .split('\n')
-    .map((line) => {
-      if (fence) {
-        if (closesFence(line, fence)) fence = undefined;
-        return line;
-      }
-      fence = openingFence(line);
-      if (fence)
-        return fence.info.startsWith('mcf-')
-          ? line.slice(0, line.search(/[`~]/) + fence.length) + 'text'
-          : line;
-      return [':::mcf-activity', ':::', ':::mcf-end'].includes(line)
-        ? `&#58;${line.slice(1)}`
-        : line;
-    })
-    .join('\n');
+/** Code that a 1.1 reader could take for a question gets the info string `text`. */
+const asText = (line: string) => line.replace(/([`~]{3,})[ \t]*mcf-[^`~]*$/, '$1text');
+function noQuestions(line: string, scanner: BlockScanner): string {
+  scanner.push(line);
+  return scanner.opened?.info.startsWith('mcf-') ? asText(line) : line;
 }
+/** Inserted text must not look like a container marker or an MCF fence, nor leave a fence open. */
+function safeLines(text: string): string {
+  const scanner = new BlockScanner();
+  const lines = text.split('\n').map((line) => {
+    const inCode = !!scanner.fence;
+    const result = noQuestions(line, scanner);
+    return !inCode && [':::mcf-activity', ':::', ':::mcf-end'].includes(line)
+      ? `&#58;${line.slice(1)}`
+      : result;
+  });
+  if (scanner.fence) lines.push(scanner.fence.marker.repeat(scanner.fence.length));
+  return lines.join('\n');
+}
+/** One rich value among other blocks; undefined when it is missing or blank. */
+const inserted = (text: string | undefined) =>
+  text === undefined || isBlank(text) ? undefined : safeLines(trimmed(text));
+const labelled = (label: string, text: string | undefined) =>
+  text === undefined || isBlank(text) ? undefined : inserted(`*${label}:* ${text}`);
+const heading = (title: string | undefined) =>
+  title === undefined || isBlank(title) ? undefined : `**${trimmed(title)}**`;
+const bullets = (items: string[]) =>
+  items.map((item) => `- ${trimmed(item).replace(/\n/g, '\n  ')}`).join('\n');
 /** Paragraph blocks joined by one blank line; empty parts are left out. */
 const paragraphs = (parts: Array<string | undefined | false>) =>
-  parts.filter((part): part is string => !!part).join('\n\n');
+  parts
+    .filter((part): part is string => typeof part === 'string' && !isBlank(part))
+    .map(trimmed)
+    .join('\n\n');
 
 // ------------------------------------------------------------------- figures and steps
 
@@ -96,14 +106,14 @@ function figureText(figure: Figure, lessonFile: string): string {
   const row = (cells: ReadonlyArray<string | number>) =>
     `| ${cells.map((value) => trimmed(String(value)).replace(/\n/g, ' ').replace(/\|/g, '\\|')).join(' | ')} |`;
   return paragraphs([
-    figure.title && `**${trimmed(figure.title)}**`,
+    heading(figure.title),
     fallback?.image
       ? `![${plainText(figure.description)}](${imageTarget(fallback.image, lessonFile)})`
       : plainText(figure.description),
     table &&
       [row(table.columns), row(table.columns.map(() => '---')), ...table.rows.map(row)].join('\n'),
-    fallback?.text && trimmed(fallback.text),
-    figure.caption && trimmed(figure.caption),
+    inserted(fallback?.text),
+    inserted(figure.caption),
   ]);
 }
 function imageTarget(target: string, lessonFile: string): string {
@@ -129,7 +139,7 @@ function answerText(question: Checked, figures: ReadonlyMap<string, Figure>): st
     case 'numeric':
       return `${answer}${question.unit === undefined ? '' : ` ${plainText(question.unit)}`}`;
     case 'short_answer':
-      return question.answers?.[0] ?? answer;
+      return plainText(question.answers?.[0] ?? answer);
     case 'matching': {
       const responses = textsOf(question.responses);
       return question
@@ -155,30 +165,33 @@ function answerText(question: Checked, figures: ReadonlyMap<string, Figure>): st
 }
 
 function stepsText(steps: Steps, figures: ReadonlyMap<string, Figure>): string {
-  const list = (items: ReadonlyArray<{ text: string }> | undefined) =>
-    (items ?? []).map((item) => `- ${trimmed(item.text)}`).join('\n');
   return paragraphs([
-    `**${trimmed(steps.title)}**`,
-    steps.introduction && trimmed(steps.introduction),
+    heading(steps.title),
+    inserted(steps.introduction),
     ...steps.steps.flatMap((step, index) => {
       const check = step.check as Checked | undefined;
+      const title = step.title === undefined || isBlank(step.title) ? '' : `: ${step.title}`;
       return [
-        step.title ? `**Step ${index + 1}: ${trimmed(step.title)}**` : `**Step ${index + 1}**`,
-        trimmed(step.content),
-        step.hint && `*Hint:* ${trimmed(step.hint)}`,
+        heading(`Step ${index + 1}${title}`),
+        inserted(step.content),
+        labelled('Hint', step.hint),
         ...(check
           ? [
-              `*Check:* ${trimmed(check.prompt)}`,
-              list(check.options),
-              list([...(check.premises ?? []), ...(check.responses ?? [])]),
-              list(check.items),
-              `*Answer:* ${answerText(check, figures)}`,
-              check.explanation && trimmed(check.explanation),
+              labelled('Check', check.prompt),
+              inserted(
+                bullets(
+                  [check.options, check.premises, check.responses, check.items]
+                    .flatMap((list) => list ?? [])
+                    .map((item) => item.text),
+                ),
+              ),
+              labelled('Answer', answerText(check, figures)),
+              inserted(check.explanation),
             ]
           : []),
       ];
     }),
-    steps.conclusion && trimmed(steps.conclusion),
+    inserted(steps.conclusion),
   ]);
 }
 
@@ -195,7 +208,6 @@ function convertQuestion(
   const kept = Object.fromEntries(
     KEPT.flatMap((key) => (key in source ? [[key, source[key]]] : [])),
   );
-  const inText = (text: string) => safeLines(text);
   switch (question.type) {
     case 'expression':
     case 'matrix':
@@ -218,14 +230,14 @@ function convertQuestion(
         value: {
           ...kept,
           prompt: paragraphs([
-            trimmed(question.prompt),
+            inserted(question.prompt),
             '*Record:*',
-            question
-              .columns!.map(
-                (column) =>
-                  `- ${trimmed(column.label)}${column.unit === undefined ? '' : ` (${plainText(column.unit)})`}`,
-              )
-              .join('\n'),
+            bullets(
+              question.columns!.map(
+                ({ label, unit }) =>
+                  `${trimmed(label)}${unit === undefined ? '' : ` (${plainText(unit)})`}`,
+              ),
+            ),
           ]),
           type: 'open_response',
           points: 0,
@@ -233,22 +245,21 @@ function convertQuestion(
         },
       };
     case 'code': {
-      const line = (text: string) => codeSpan(text.replace(/\r?\n/g, '\\n'));
-      const tests = question.tests
-        ?.map((item) =>
-          [
-            item.description && trimmed(item.description),
-            item.input !== undefined && `input ${line(item.input)}`,
-            `expected ${line(item.expected)}`,
-          ]
-            .filter(Boolean)
-            .join('; '),
-        )
-        .map((text) => `- ${text}`)
-        .join('\n');
+      const line = (text: string) => (text ? codeSpan(text.replace(/\r?\n/g, '\\n')) : '(empty)');
+      const tests = question.tests?.map((item) =>
+        [
+          item.description && trimmed(item.description),
+          item.input !== undefined && `input ${line(item.input)}`,
+          `expected ${line(item.expected)}`,
+        ]
+          .filter(Boolean)
+          .join('; '),
+      );
+      const { solution, starter } = question;
       const explanation = paragraphs([
-        question.solution !== undefined && '**Solution:**',
-        question.solution !== undefined && codeBlock(question.solution),
+        ...(solution === undefined || isBlank(solution)
+          ? []
+          : ['**Solution:**', codeBlock(solution)]),
         question.explanation,
       ]);
       return {
@@ -256,16 +267,15 @@ function convertQuestion(
         value: {
           ...kept,
           prompt: paragraphs([
-            trimmed(question.prompt),
+            inserted(question.prompt),
             `*Language:* ${plainText(question.language!)}`,
-            question.starter !== undefined && codeBlock(question.starter),
-            tests && '*Tests:*',
-            tests,
+            starter !== undefined && !isBlank(starter) && codeBlock(starter),
+            ...(tests?.length ? ['*Tests:*', bullets(tests)] : []),
           ]),
           type: 'essay',
           ...('points' in source ? { points: source.points } : {}),
           evaluation: question.evaluation ?? 'manual',
-          ...(explanation ? { explanation: inText(explanation) } : {}),
+          ...(explanation ? { explanation } : {}),
         },
       };
     }
@@ -277,6 +287,14 @@ function convertQuestion(
       return { lost: 'feedback_cases or figure link', value };
     }
   }
+}
+
+/** What a report says was lost, with the extensions that disappear with a block. */
+function lostWith(what: string, parts: ReadonlyArray<object | undefined>): string {
+  const names = parts.flatMap((part) =>
+    Object.keys((part as { extensions?: object } | undefined)?.extensions ?? {}),
+  );
+  return names.length ? `${what}; the extensions ${[...new Set(names)].join(', ')}` : what;
 }
 
 const scores = (question: Checked & { points?: number }) =>
@@ -316,14 +334,21 @@ function convertLesson(text: string, file: string, report: DownlevelEntry[]): st
       let replacement: string | undefined;
       if (fence.info === 'mcf-figure') {
         const figure = value as unknown as Figure;
-        replacement = safeLines(figureText(figure, file));
-        add(figure.id, 'figure', 'interaction');
+        replacement = figureText(figure, file);
+        add(figure.id, 'figure', lostWith('interaction', [figure]));
       } else if (fence.info === 'mcf-steps') {
         const steps = value as unknown as Steps;
-        replacement = safeLines(stepsText(steps, figures));
-        add(steps.id, 'steps', 'step-by-step display');
-      } else if (fence.info === 'mcf-question-ref') scored = scoredBefore = true;
-      else {
+        replacement = stepsText(steps, figures);
+        add(
+          steps.id,
+          'steps',
+          lostWith('step-by-step display', [steps, ...steps.steps.map((step) => step.check)]),
+        );
+      } else if (fence.info === 'mcf-question-ref') {
+        scored = scoredBefore = true;
+        const yaml = keepYaml(fence.content, value);
+        if (yaml !== fence.content) replacement = codeBlock(yaml, fence.info);
+      } else {
         const result = convertQuestion(value, figures);
         if (result) {
           add(value.id, value.type, result.lost);
@@ -338,12 +363,24 @@ function convertLesson(text: string, file: string, report: DownlevelEntry[]): st
       const from = item.bodyLine - 1 + fence.start;
       const to = item.bodyLine - 1 + fence.end + 1;
       // The blocks stand between blank lines, which the fence did not need.
-      if (fence.info !== 'mcf-question') {
+      if (fence.info === 'mcf-figure' || fence.info === 'mcf-steps') {
         if (lines[from - 1]?.trim() && fence.start > 0) replacement = `\n${replacement}`;
         if (lines[to]?.trim() && fence.end + 1 < item.body.length) replacement += '\n';
       }
       edits.push({ from, to, text: replacement });
     }
+    // Other code whose info string looks like MCF, between the fences that were read.
+    const own = item.fences.filter((fence) => fence.marker === '`');
+    let scanner = new BlockScanner();
+    item.body.forEach((line, index) => {
+      if (own.some((fence) => index >= fence.start && index <= fence.end)) {
+        scanner = new BlockScanner();
+        return;
+      }
+      const text = noQuestions(line, scanner);
+      const from = item.bodyLine - 1 + index;
+      if (text !== line) edits.push({ from, to: from + 1, text });
+    });
     const drop = scoredBefore && !scored && ['practice', 'assessment'].includes(header.type);
     if (drop) unscored.set(header.id, header.type);
     const value: Record<string, unknown> = { ...header };

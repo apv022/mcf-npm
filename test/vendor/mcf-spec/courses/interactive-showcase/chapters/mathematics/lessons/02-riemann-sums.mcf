@@ -21,7 +21,7 @@ right edge.
 id: riemann
 title: "Rectangles under $f(x) = x^2/3$"
 description: >-
-  A rising curve from 0 to 3 with n rectangles of equal width under it. A choice sets whether each rectangle takes its height
+  A rising curve from 0 to 3, the shaded area below it, and n rectangles of equal width on the same base. A choice sets whether each rectangle takes its height
   at the left edge, the middle, or the right edge of its strip. More rectangles follow the curve more closely and the sum of their areas
   approaches 3.
 parameters:
@@ -37,6 +37,7 @@ views:
     x: {label: x, minimum: 0, maximum: 3}
     y: {label: y, minimum: 0, maximum: 3.2}
     marks:
+      - {type: area, expression: "f(x)", emphasis: muted, label: "exact area", detail: "The area between the curve and the $x$ axis is exactly 3."}
       - type: rectangle
         from: ["(i - 1)*w", 0]
         to: ["i*w", "f((i - 1 + place)*w)"]
@@ -155,7 +156,6 @@ checks:
   - {expression: "abs(miss) < 0.01", feedback: "The error is still too large."}
   - {expression: "n <= 10", feedback: "There is a rule that needs far fewer rectangles."}
 answer: {n: 9, place: 0.5}
-scoring: partial
 explanation: "With the middle rule the error is $-\\frac{3}{4n^2}$, so $n = 9$ is enough."
 ```
 

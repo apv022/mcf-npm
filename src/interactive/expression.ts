@@ -475,6 +475,9 @@ const STOP = { stop: true };
  * Holds the current values of all names. The language has no recursion, so every parameter,
  * argument, and index can have one fixed slot.
  */
+/** Many evaluations together, each within its budget, took too much work. */
+export class WorkLimit extends Error {}
+
 export class Machine {
   readonly slots: number[] = [];
   /** Operations of all finished evaluations. */
@@ -482,6 +485,7 @@ export class Machine {
   /** Set when a term or operation limit made a result undefined. */
   limit: LimitReason | null = null;
   private operations = 0;
+  private ceiling = Infinity;
 
   slot(value = NaN): number {
     return this.slots.push(value) - 1;
@@ -492,8 +496,23 @@ export class Machine {
       throw STOP;
     }
   }
+  /** Counts work outside expressions, such as the points of a drawing. */
+  charge(cost: number): void {
+    if ((this.total += cost) > this.ceiling) throw new WorkLimit();
+  }
+  /** Throws `WorkLimit` when `action` takes more than `cost` operations in all. */
+  within<T>(cost: number, action: () => T): T {
+    const enclosing = this.ceiling;
+    this.ceiling = Math.min(enclosing, this.total + cost);
+    try {
+      return action();
+    } finally {
+      this.ceiling = enclosing;
+    }
+  }
   /** One evaluation of one expression, with a budget of its own. */
   run(fn: Fn): number {
+    if (this.total > this.ceiling) throw new WorkLimit();
     const enclosing = this.operations;
     this.operations = 0;
     try {
@@ -845,9 +864,11 @@ export function compile(
           return NaN;
         }
         let total = sum ? 0 : 1;
-        for (let i = start; i <= end; i++) {
+        // Counting terms ends also where adding 1 no longer changes the index.
+        const terms = end - start + 1;
+        for (let n = 0; n < terms; n++) {
           machine.spend(cost);
-          slots[slot] = i;
+          slots[slot] = start + n;
           const value = body();
           total = sum ? total + value : total * value;
           if (total - total !== 0) return NaN;

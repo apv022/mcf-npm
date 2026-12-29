@@ -23,7 +23,7 @@ $$
 id: surface
 title: "The surface $g(x, y) = \\frac{kx^2 + y^2}{2}$"
 description: >-
-  A curved surface over a square, seen from the side, and below it a map of the same function with height lines and arrows pointing uphill. For positive k the surface
+  A curved surface over a square, seen from the side, and a map of the same function with height lines and arrows pointing uphill. For positive k the surface
   is a bowl and the height lines are closed ovals. For k equal to zero it is a trough with straight parallel lines. For negative k it is a saddle: it rises along y and falls along x, and
   the height lines are open curves.
 parameters:

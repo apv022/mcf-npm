@@ -66,8 +66,8 @@ for the directions in which $Au$ points along $u$.
 id: eigen
 title: "$u$ and $Au$ for $A = \\begin{pmatrix}2 & 1\\\\ 1 & 2\\end{pmatrix}$"
 description: >-
-  An arrow u of length one that can be turned through all angles, and its image A u. In most directions the two arrows form an angle. At 45 degrees both point the same
-  way and A u is three times as long; at 135 degrees they agree again and have the same length.
+  An arrow u of length one that can be turned through all angles, and its image A u. In most directions the two arrows form an angle. In two directions they point the same
+  way; in one of them A u is longer than u, in the other it has the same length.
 parameters:
   - {id: angle, label: "Direction of $u$", unit: degrees, value: 10, minimum: 0, maximum: 180, step: 1}
 definitions:
@@ -83,12 +83,16 @@ views:
     marks:
       - {type: parametric, x: "2*cos(s) + sin(s)", y: "cos(s) + 2*sin(s)", variable: s, domain: [0, "pi"], emphasis: muted, label: "all images"}
       - {type: line, through: [0, 0], slope: "tan(angle*pi/180)", line: dotted, emphasis: muted}
+      - {type: arc, center: [0, 0], radius: 0.6, start: "angle*pi/180", end: "(angle + between)*pi/180", series: 3, label: turn, when: "abs(between) > 3"}
       - {type: arrow, from: [0, 0], to: ["vx", "vy"], series: 2, label: Au}
       - {type: arrow, from: [0, 0], to: ["ux", "uy"], series: 1, emphasis: strong, label: u}
 observations: [between, factor]
 fallback:
   image: assets/images/eigen.svg
-  text: "At $45°$ the image is $3u$, at $135°$ it is $1u$. In all other directions $Au$ is turned toward the $45°$ line."
+  table:
+    columns: ["Direction of $u$", "Angle from $u$ to $Au$", "Length of $Au$"]
+    rows: [["$0°$", "$26.6°$", 2.236], ["$45°$", "$0°$", 3], ["$90°$", "$-26.6°$", 2.236], ["$135°$", "$0°$", 1], ["$180°$", "$26.6°$", 2.236]]
+  text: "In all directions except $135°$, $Au$ lies nearer to the $45°$ line than $u$, or on it."
 ```
 
 ```mcf-steps

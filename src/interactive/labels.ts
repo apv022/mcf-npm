@@ -42,6 +42,7 @@ export const LABELS = {
   limit: 'Part of this figure is not drawn, because it needs too much computation at these values.',
   failed: 'The interactive version cannot be shown here: {reason}',
   failedRun: 'the simulation needs too much computation.',
+  failedDrawing: 'drawing it needs too much computation.',
   failedExpression: 'the figure has a faulty formula.',
   failedData: 'its data file could not be read.',
   failedOther: 'an unexpected error occurred.',

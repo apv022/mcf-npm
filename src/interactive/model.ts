@@ -102,7 +102,8 @@ export function parseCsv(text: string, columns: readonly string[]): (number | nu
   if (text.startsWith('\ufeff')) throw new DatasetError('The file starts with a byte-order mark.');
   if (text.includes('"')) throw new DatasetError('Quotation marks are not allowed in the file.');
   const lines = text.split(/\r?\n/);
-  while (lines.at(-1) === '') lines.pop();
+  // Spaces and tabs around a field do not count, so a line of them is empty too.
+  while (/^[ \t]*$/.test(lines.at(-1) ?? 'x')) lines.pop();
   if (!lines.length) throw new DatasetError('The file has no header line.');
   const split = (line: string) =>
     line.split(',').map((field) => field.replace(/^[ \t]+|[ \t]+$/g, ''));
@@ -177,6 +178,9 @@ export function valueOf(field: Field): FieldValue {
 
 /** Stands in `uses` for `t` and the states. */
 export const TIME = '@time';
+
+/** Bounds of a `repeat` count only as integers up to 2^53, as in `sum`. */
+const isIndex = (value: number) => Number.isInteger(value) && Math.abs(value) <= 2 ** 53;
 
 export interface CompiledRepeat {
   slot: number;
@@ -569,6 +573,7 @@ export class FigureProgram {
     const { run } = this;
     if (!run) return;
     const { slots } = this.machine;
+    this.machine.charge(1);
     const known = point >= 0 && point < run.points;
     slots[this.timeSlot] = known ? point * run.step : NaN;
     for (let k = 0; k < run.width; k++)
@@ -650,14 +655,16 @@ export class FigureProgram {
   repeat({ from, to, slot }: CompiledRepeat, visit: (index: number) => void): boolean {
     const first = from();
     const last = to();
-    if (!Number.isInteger(first) || !Number.isInteger(last)) return true;
+    if (!isIndex(first) || !isIndex(last)) return true;
     if (last - first + 1 > LIMITS.repeat_copies) {
       this.machine.limit = 'terms';
       return false;
     }
-    for (let index = first; index <= last; index++) {
-      this.machine.slots[slot] = index;
-      visit(index);
+    const copies = last - first + 1;
+    for (let n = 0; n < copies; n++) {
+      this.machine.charge(1);
+      this.machine.slots[slot] = first + n;
+      visit(first + n);
     }
     return true;
   }
@@ -672,6 +679,7 @@ export class FigureProgram {
   }
   /** Gives the mark's own names their values, for the fields that use them. */
   bind({ slots }: CompiledMark, values: ArrayLike<number | null>): void {
+    this.machine.charge(1);
     for (let k = 0; k < slots.length; k++) this.machine.slots[slots[k]!] = values[k] ?? NaN;
   }
 

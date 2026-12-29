@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 834" role="img" aria-label="A curved surface over a square, seen from the side, and below it a map of the same function with height lines and arrows pointing uphill. For positive k the surface is a bowl and the height lines are closed ovals. For k equal to zero it is a trough with straight parallel lines. For negative k it is a saddle: it rises along y and falls along x, and the height lines are open curves." font-family="system-ui, sans-serif" fill="#222">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 834" role="img" aria-label="A curved surface over a square, seen from the side, and a map of the same function with height lines and arrows pointing uphill. For positive k the surface is a bowl and the height lines are closed ovals. For k equal to zero it is a trough with straight parallel lines. For negative k it is a saddle: it rises along y and falls along x, and the height lines are open curves." font-family="system-ui, sans-serif" fill="#222">
 <rect width="480" height="834" fill="#fff"/>
 <path d="M67.6 295.2L255.1 369.0" stroke="#555"/>
 <path d="M67.6 295.2L224.9 207.1" stroke="#555"/>

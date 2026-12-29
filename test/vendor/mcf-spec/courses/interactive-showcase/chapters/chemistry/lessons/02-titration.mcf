@@ -37,7 +37,7 @@ views:
     marks:
       - {type: line, x: 25, line: dashed, emphasis: muted, label: equivalence}
       - {type: rectangle, from: [0, 8.2], to: [50, 10], fill: true, emphasis: muted, series: 4, label: phenolphthalein, detail: "Phenolphthalein changes from colourless to pink between about pH 8.2 and pH 10. An indicator is useful if the steep part of the curve crosses its range."}
-      - {type: parametric, x: "volume(pH)", y: "pH", variable: pH, domain: [1.5, 12.45], label: pH}
+      - {type: parametric, x: "volume(pH)", y: "pH", variable: pH, domain: [1.5, 12.55], label: pH}
       - {type: point, x: 12.5, y: "pKa", series: 2, label: "half-way: pH = pK_a", detail: "Half of the acid has been converted, so $[\\mathrm{HA}] = [\\mathrm{A^-}]$ and the Henderson-Hasselbalch equation gives $\\mathrm{pH} = \\mathrm{p}K_a$."}
       - {type: point, x: 25, y: "equivalence", series: 3, label: equivalence point}
 observations: [equivalence]
@@ -49,6 +49,9 @@ fallback:
 ```
 
 The volume of the jump counts *molecules*, not strength: $25$ mL of acid and base of the same concentration contain equally many. The strength of the acid decides where the flat stretch lies. There, HA and A$^-$ are both present and absorb what is added. This is a **buffer**.
+
+Set the slider to p$K_a = 2$ and look at the half-way point: it no longer lies on the curve. An acid that strong gives off part of its H$^+$ before
+any base is added, so more than half of it has been converted. The rule pH = p$K_a$ is good from a p$K_a$ of about 3 on.
 
 ```mcf-steps
 id: equivalence-ph

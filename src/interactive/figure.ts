@@ -2,10 +2,11 @@
 import { ChronoControls } from './clock.js';
 import { CircuitView } from './circuit.js';
 import { TimelineView } from './chrono.js';
-import { ExpressionError, toValue, type Value } from './expression.js';
+import { ExpressionError, toValue, WorkLimit, type Value } from './expression.js';
 import { FlowView } from './flow.js';
 import { formatNumber } from './format.js';
 import { fill, LABELS, type Labels } from './labels.js';
+import { DRAWING_OPERATIONS } from './limits.js';
 import { acceptsValue, DatasetError, FigureProgram, parseCsv } from './model.js';
 import { ParameterControl, readable } from './controls.js';
 import { Measure } from './place.js';
@@ -86,6 +87,7 @@ export function renderFallback(
     root.append(part);
   };
   if (figure.title) add('mcf-title', figure.title, true);
+  // The order of Section 33.2, which is also the order of 1.1 output.
   const { image, table, text } = figure.fallback ?? {};
   if (image && options.resolveAsset) {
     const picture = el(document, 'img', { alt: figure.description });
@@ -94,6 +96,7 @@ export function renderFallback(
     });
     root.append(picture);
   }
+  root.append(el(document, 'p', { class: 'mcf-description' }, figure.description));
   if (table) {
     const cell = (tag: 'th' | 'td', value: string | number) => {
       const made = el(document, tag, tag === 'th' ? { scope: 'col' } : {});
@@ -127,7 +130,6 @@ export function renderFallback(
     );
   }
   if (text) add('mcf-fallback-text', text);
-  root.append(el(document, 'p', { class: 'mcf-description' }, figure.description));
   if (figure.caption) add('mcf-caption', figure.caption);
   return root;
 }
@@ -180,11 +182,13 @@ function failed(
   const reason =
     error === RUN_LIMIT
       ? labels.failedRun
-      : error instanceof DatasetError
-        ? labels.failedData
-        : error instanceof ExpressionError || (error as { code?: string } | null)?.code
-          ? labels.failedExpression
-          : labels.failedOther;
+      : error instanceof WorkLimit
+        ? labels.failedDrawing
+        : error instanceof DatasetError
+          ? labels.failedData
+          : error instanceof ExpressionError || (error as { code?: string } | null)?.code
+            ? labels.failedExpression
+            : labels.failedOther;
   const content = original.some((node) => node.nodeType === 1 || node.textContent?.trim())
     ? original
     : [renderFallback(document, figure, options)];
@@ -441,7 +445,7 @@ class MountedFigure implements FigureHandle {
   }
 
   private buildFoot(): HTMLElement {
-    const { document, labels, figure, prefix } = this;
+    const { document, labels, figure, prefix, program } = this;
     const foot = el(document, 'div', { class: 'mcf-foot' });
     const fold = (name: string, ...content: Node[]) => {
       const box = el(document, 'details', {}, el(document, 'summary', {}, name), ...content);
@@ -464,13 +468,13 @@ class MountedFigure implements FigureHandle {
       const body = el(document, 'div', { class: 'mcf-data' });
       const box = fold(labels.data, body);
       const update = () => {
-        const tables = [
+        const tables = program.machine.within(DRAWING_OPERATIONS, () => [
           ...withData.flatMap(({ view }) => view.data!()),
           ...(figure.model ? this.modelTable() : []),
-        ];
+        ]);
         body.replaceChildren(...tables.map((table) => this.renderTable(table)));
       };
-      box.addEventListener('toggle', () => box.open && update());
+      box.addEventListener('toggle', () => box.open && this.guard(update));
       this.tables.push({ box, update });
     }
     const lists = this.views.filter(({ view }) => view.list);
@@ -596,7 +600,7 @@ class MountedFigure implements FigureHandle {
         fill(this.labels.equals, { name, value: output.parentElement!.textContent ?? '' }),
       );
     this.announce(parts.join('. '));
-    for (const { box, update } of this.tables) if (box.open) update();
+    for (const { box, update } of this.tables) if (box.open) this.guard(update);
   }
   private announce(text: string) {
     this.live.textContent = text;
@@ -607,14 +611,20 @@ class MountedFigure implements FigureHandle {
     this.frame = this.document.defaultView!.requestAnimationFrame(() => {
       this.frame = 0;
       if (this.destroyed) return;
-      try {
-        this.render();
-      } catch (error) {
-        this.fail(error);
-      }
+      this.guard(() => this.render());
     });
   }
+  private guard(action: () => void) {
+    try {
+      action();
+    } catch (error) {
+      this.fail(error);
+    }
+  }
   private render() {
+    this.program.machine.within(DRAWING_OPERATIONS, () => this.drawAll());
+  }
+  private drawAll() {
     const { program } = this;
     this.measure.read(this.viewsBox);
     for (const { view, holder } of this.views) {
@@ -636,6 +646,7 @@ class MountedFigure implements FigureHandle {
 
   /** Something broke after mounting: go back to the static content. */
   private fail(error: unknown) {
+    if (this.destroyed) return;
     this.destroy();
     this.inner = failed(this.element, this.original, this.figure, this.options, this.labels, error);
     this.interactive = false;
@@ -669,7 +680,7 @@ class MountedFigure implements FigureHandle {
     this.popover = { view, key, element };
     view.element.after(element);
     this.program.machine.limit = null;
-    this.render();
+    this.guard(() => this.render());
     element.focus({ preventScroll: true });
   }
   private closePopover(focus: boolean) {
@@ -677,7 +688,7 @@ class MountedFigure implements FigureHandle {
     if (!popover) return;
     popover.element.remove();
     this.popover = null;
-    this.render();
+    this.guard(() => this.render());
     if (focus) this.part(popover.view, popover.key)?.focus({ preventScroll: true });
   }
   private part = (view: View, key: string) =>

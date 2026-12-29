@@ -36,12 +36,17 @@ import {
   parseQuestion11,
   relativeOnly,
   report,
-  shape,
+  richReferences,
   shapeFaults,
   type Context,
   type Reporter,
 } from './parser11.js';
-import { figureFiles } from './references.js';
+import {
+  figureFields as richOfFigure,
+  figureFiles,
+  questionFields,
+  stepsFields,
+} from './references.js';
 import { object, parseYaml, type Data, type YamlPath } from './yaml-profile.js';
 
 export { schemas } from './schemas12.js';
@@ -80,7 +85,7 @@ export function lessonBlocks(ctx: Context, file: string): LessonBlocks {
   const figures = new Map<string, KnownFigure>();
   // Steps and questions may name a figure that stands later in the lesson.
   const figureTasks: Array<() => Promise<void>> = [];
-  const stepsTasks: Array<() => void> = [];
+  const stepsTasks: Array<() => Promise<void>> = [];
   const checks: Array<{ question: Question; to: Reporter }> = [];
   const checkIds: string[] = [];
   const blockIds = new Set<string>();
@@ -157,7 +162,8 @@ export function lessonBlocks(ctx: Context, file: string): LessonBlocks {
     if (own.size) return;
     register(to, value, info);
     duplicate(to, 'MCF_ID_DUPLICATE', ids(steps.steps), 'Step ID', ['steps']);
-    stepsTasks.push(() => {
+    stepsTasks.push(async () => {
+      await richReferences(to, stepsFields(steps));
       steps.steps.forEach((step, index) => {
         if (!step.figure) return;
         const at = ['steps', index, 'figure'];
@@ -178,28 +184,25 @@ export function lessonBlocks(ctx: Context, file: string): LessonBlocks {
     read,
     async finish(questions) {
       for (const check of figureTasks) await check();
-      for (const check of stepsTasks) check();
+      for (const check of stepsTasks) await check();
       for (const { question, to } of [...questions, ...checks]) {
         if (ctx.faulty.has(question)) continue;
         const before = ctx.issues.length;
         const known = question.figure === undefined ? undefined : figures.get(question.figure);
         if (question.figure !== undefined && !known) missingFigure(to, question.figure, ['figure']);
-        questionReferences(to, question, known);
-        if (ctx.issues.length === before && (known || question.figure === undefined))
-          questionEvaluation(to, question, known);
+        await questionRules(to, question, known, before);
       }
     },
   };
 }
 
 /** A question of a bank belongs to no lesson, so it has no figure. */
-export function bankQuestion(to: Reporter, question: Question): void {
+export async function bankQuestion(to: Reporter, question: Question): Promise<void> {
   if (to.ctx.faulty.has(question)) return;
   const before = to.ctx.issues.length;
   if (question.figure !== undefined)
     report(to, UNRESOLVED, 'A question in a bank cannot use a figure.', ['figure']);
-  questionReferences(to, question, undefined);
-  if (to.ctx.issues.length === before) questionEvaluation(to, question, undefined);
+  await questionRules(to, question, undefined, before);
 }
 
 // ------------------------------------------------------------------------------- shape
@@ -248,8 +251,8 @@ function figureShape(to: Reporter, figure: Data): boolean {
   });
   if (!sound()) return false;
   figureCounts(to, figure);
-  if (!shape(to, FIELDS, figure, 'figure') || !sound()) return false;
-  figureFields(to, figure as unknown as FigureSource);
+  const refused = shapeFaults(to, FIELDS, figure, 'figure').map((error) => error.path);
+  figureFields(to, figure, refused);
   if (!sound()) return false;
   extensions(to, figure.extensions);
   return sound();
@@ -283,14 +286,43 @@ function figureCounts(to: Reporter, figure: Data): void {
     count(to, view.components, LIMITS.circuit_components, 'components', [...at, 'components']);
     if (view.type === 'table')
       count(to, view.columns, LIMITS.table_columns, 'columns', [...at, 'columns']);
+    if (view.type === 'plot')
+      for (const name of ['x', 'y']) {
+        const { ticks, minimum, maximum } = object(view[name]) ?? {};
+        count(to, ticks, LIMITS.axis_ticks, 'ticks', [...at, name, 'ticks']);
+        // The length of the list, or how often the spacing fits.
+        const spaces = (Number(maximum) - Number(minimum)) / Number(ticks);
+        if (typeof ticks === 'number' && ticks > 0 && spaces > LIMITS.axis_ticks)
+          report(to, LIMIT, `An axis has at most ${LIMITS.axis_ticks} ticks.`, [
+            ...at,
+            name,
+            'ticks',
+          ]);
+      }
   });
 }
 
-/** Rules between the fields of a figure that a schema cannot express. */
-function figureFields(to: Reporter, figure: FigureSource): void {
+/**
+ * Rules between the fields of a figure that a schema cannot express, for every part that the
+ * schema accepted: `refused` has the paths of its faults.
+ */
+function figureFields(to: Reporter, data: Data, refused: YamlPath[]): void {
   const invalid = (message: string, at: YamlPath) => report(to, FIELDS, message, at);
-  const { model } = figure;
-  figure.parameters?.forEach((parameter, i) => {
+  const figure = data as unknown as FigureSource;
+  const accepted = (...path: YamlPath) =>
+    !refused.some(
+      (fault) => fault.length && path.every((key, i) => i >= fault.length || fault[i] === key),
+    );
+  /** Calls `visit` for the parts of a list that have the right shape. */
+  const each = <T>(name: string, visit: (item: T, index: number) => void) => {
+    if (Array.isArray(data[name]))
+      data[name].forEach((item, i) => accepted(name, i) && visit(item as T, i));
+  };
+  const parameters = new Map<unknown, ParameterSource | undefined>(
+    list(data.parameters).map((item) => [item.id, undefined]),
+  );
+  each<ParameterSource>('parameters', (parameter) => parameters.set(parameter.id, parameter));
+  each<ParameterSource>('parameters', (parameter, i) => {
     const at = ['parameters', i];
     const { minimum, maximum, step } = parameter;
     if (parameter.type === 'choice') {
@@ -304,13 +336,9 @@ function figureFields(to: Reporter, figure: FigureSource): void {
     if (!acceptsValue(parameter, parameter.value))
       invalid('value is not within the range or among the choices.', [...at, 'value']);
   });
-  if (model) {
-    const reserved = (
-      items: ReadonlyArray<{ id: string }> | undefined,
-      code: string,
-      at: YamlPath,
-    ) =>
-      items?.forEach((item, i) => {
+  if ('model' in data) {
+    const reserved = (items: unknown, code: string, at: YamlPath) =>
+      list(items).forEach((item, i) => {
         if (item.id === 't')
           report(to, code, '"t" is the time of the model and cannot be declared.', [
             ...at,
@@ -318,11 +346,13 @@ function figureFields(to: Reporter, figure: FigureSource): void {
             'id',
           ]);
       });
-    reserved(figure.parameters, FIELDS, ['parameters']);
-    reserved(figure.definitions, FIELDS, ['definitions']);
-    reserved(figure.datasets, 'MCF_DATASET_INVALID', ['datasets']);
-    reserved(model.state, 'MCF_MODEL_INVALID', ['model', 'state']);
-    const { time } = model;
+    reserved(data.parameters, FIELDS, ['parameters']);
+    reserved(data.definitions, FIELDS, ['definitions']);
+    reserved(data.datasets, 'MCF_DATASET_INVALID', ['datasets']);
+    reserved(object(data.model)?.state, 'MCF_MODEL_INVALID', ['model', 'state']);
+  }
+  if (figure.model && accepted('model')) {
+    const { time } = figure.model;
     const at = ['model', 'time'];
     if (Math.round(time.end / time.step) > LIMITS.time_steps)
       report(to, LIMIT, `A run has at most ${LIMITS.time_steps} steps.`, at);
@@ -331,7 +361,7 @@ function figureFields(to: Reporter, figure: FigureSource): void {
     if (time.cursor !== undefined && time.cursor > time.end)
       report(to, 'MCF_MODEL_INVALID', 'cursor is after end.', [...at, 'cursor']);
   }
-  figure.datasets?.forEach((dataset, i) =>
+  each<NonNullable<FigureSource['datasets']>[number]>('datasets', (dataset, i) =>
     dataset.rows?.forEach((row, r) => {
       if (row.length !== dataset.columns.length)
         report(to, 'MCF_DATASET_INVALID', `Row ${r + 1} needs one entry per column.`, [
@@ -342,7 +372,7 @@ function figureFields(to: Reporter, figure: FigureSource): void {
         ]);
     }),
   );
-  figure.views.forEach((view, i) => {
+  each<FigureSource['views'][number]>('views', (view, i) => {
     const at = ['views', i];
     const axis = (name: 'x' | 'y' | 'z', value: AxisSource) => {
       if (value.minimum >= value.maximum) invalid('minimum must be below maximum.', [...at, name]);
@@ -367,10 +397,12 @@ function figureFields(to: Reporter, figure: FigureSource): void {
       });
     if ('marks' in view) {
       const log = view.type === 'plot' && (view.x.scale === 'log' || view.y.scale === 'log');
-      view.marks.forEach((mark, k) => markFields(to, figure, mark, log, [...at, 'marks', k]));
+      view.marks.forEach((mark, k) =>
+        markFields(to, 'model' in data, parameters, mark, log, [...at, 'marks', k]),
+      );
     }
   });
-  const table = figure.fallback?.table;
+  const table = accepted('fallback') ? figure.fallback?.table : undefined;
   table?.rows.forEach((row, r) => {
     if (row.length !== table.columns.length)
       invalid(`Row ${r + 1} needs one cell per column.`, ['fallback', 'table', 'rows', r]);
@@ -379,19 +411,22 @@ function figureFields(to: Reporter, figure: FigureSource): void {
 
 function markFields(
   to: Reporter,
-  figure: FigureSource,
+  model: boolean,
+  /** The parameters by name; undefined for one that has the wrong shape. */
+  parameters: ReadonlyMap<unknown, ParameterSource | undefined>,
   mark: MarkSource,
   log: boolean,
   at: YamlPath,
 ): void {
-  if (mark.type === 'trajectory' && !figure.model)
-    report(to, FIELDS, 'A trajectory needs a model.', at);
+  if (mark.type === 'trajectory' && !model) report(to, FIELDS, 'A trajectory needs a model.', at);
   if ((mark.type === 'contour' || mark.type === 'vector_field') && log)
     report(to, FIELDS, `A ${mark.type} needs linear axes.`, at);
   if (mark.levels?.some((level, i, levels) => i > 0 && level <= levels[i - 1]!))
     report(to, FIELDS, 'levels must increase.', [...at, 'levels']);
   for (const name of mark.drag ?? []) {
-    const parameter = figure.parameters?.find((item) => item.id === mark[name]);
+    const id = typeof mark[name] === 'string' ? mark[name].trim() : undefined;
+    const parameter = parameters.get(id);
+    if (!parameter && parameters.has(id)) continue;
     if (!parameter || (parameter.type ?? 'number') !== 'number')
       report(to, FIELDS, `To drag ${name}, it must be the name of a number parameter.`, [
         ...at,
@@ -452,6 +487,7 @@ async function figureRules(to: Reporter, figure: FigureSource): Promise<KnownFig
       });
     }
   });
+  await richReferences(to, richOfFigure(figure));
   const rows = await figureData(to, figure);
   const program = new FigureProgram(figure, { rows });
   const references = program.problems.filter((problem) => problem.code === UNRESOLVED);
@@ -535,11 +571,26 @@ function setValues(
 
 type Rows = Array<Array<string | number>>;
 
+/** Too many items of any kind, also when the question has other faults. */
+export function questionCounts(to: Reporter, question: Data): void {
+  const { type, answer } = question;
+  if (type === 'expression')
+    count(to, question.variables, LIMITS.expression_variables, 'variables', ['variables']);
+  if (type === 'matrix' && Array.isArray(answer)) {
+    count(to, answer, LIMITS.matrix_rows, 'rows', ['answer']);
+    const wide = answer.find((row) => Array.isArray(row) && row.length > LIMITS.matrix_columns);
+    count(to, wide, LIMITS.matrix_columns, 'columns', ['answer']);
+  }
+  if (type === 'observation')
+    count(to, question.columns, LIMITS.observation_columns, 'columns', ['columns']);
+  count(to, question.checks, LIMITS.manipulative_checks, 'checks', ['checks']);
+  count(to, question.feedback_cases, LIMITS.feedback_cases, 'feedback cases', ['feedback_cases']);
+}
+
 /** Stage 3: rules between the fields of a question. `before`: where its issues start. */
 export function questionShape(to: Reporter, question: Question, before: number): void {
   const invalid = (message: string, at: YamlPath) => report(to, QUESTION, message, at);
   if (question.type === 'expression') {
-    count(to, question.variables, LIMITS.expression_variables, 'variables', ['variables']);
     question.variables?.forEach((variable, i) => {
       if (variable.minimum >= variable.maximum)
         invalid('minimum must be below maximum.', ['variables', i]);
@@ -547,8 +598,6 @@ export function questionShape(to: Reporter, question: Question, before: number):
   }
   if (question.type === 'matrix') {
     const grid = (rows: Rows, at: YamlPath) => {
-      count(to, rows, LIMITS.matrix_rows, 'rows', at);
-      count(to, rows[0], LIMITS.matrix_columns, 'columns', at);
       if (rows.some((row) => row.length !== rows[0]!.length))
         invalid('All rows need the same length.', at);
     };
@@ -568,18 +617,13 @@ export function questionShape(to: Reporter, question: Question, before: number):
         ]);
     });
   }
-  count(to, question.checks, LIMITS.manipulative_checks, 'checks', ['checks']);
-  if (question.type === 'observation')
-    count(to, question.columns, LIMITS.observation_columns, 'columns', ['columns']);
   // A stage that found a fault is the last one: drop the references that were checked with it.
   const own = to.ctx.issues.slice(before);
-  if (own.some((issue) => issue.code === QUESTION || issue.code === LIMIT))
+  if (own.some((issue) => issue.code === QUESTION))
     to.ctx.issues.splice(
       before,
       own.length,
-      ...own.filter(
-        (issue) => issue.code === QUESTION || issue.code === LIMIT || issue.severity !== 'error',
-      ),
+      ...own.filter((issue) => issue.code === QUESTION || issue.severity !== 'error'),
     );
 }
 
@@ -591,13 +635,26 @@ const answers = (question: Question): Array<[unknown, YamlPath]> => [
   ]),
 ];
 
-/** Stages 4 and 5: identity, references, and expressions. */
+/** Stages 4 to 6. `before`: where the issues of the question start. */
+async function questionRules(
+  to: Reporter,
+  question: Question,
+  figure: KnownFigure | undefined,
+  before: number,
+): Promise<void> {
+  const sound = () => to.ctx.issues.length === before;
+  await richReferences(to, questionFields(question));
+  questionReferences(to, question, figure);
+  if (sound()) questionAnswer(to, question, figure);
+  if (sound()) questionExpressions(to, question, figure);
+  if (sound()) questionEvaluation(to, question, figure);
+}
+
 function questionReferences(
   to: Reporter,
   question: Question,
   figure: KnownFigure | undefined,
 ): void {
-  const before = to.ctx.issues.length;
   if (question.type === 'expression')
     duplicate(to, 'MCF_ID_DUPLICATE', ids(question.variables), 'Variable', ['variables']);
   if (question.type === 'observation')
@@ -606,8 +663,26 @@ function questionReferences(
     for (const name of Object.keys(question.answer as object))
       if (!figure.source.parameters?.some((parameter) => parameter.id === name))
         report(to, UNRESOLVED, `The figure has no parameter "${name}".`, ['answer', name]);
-  if (to.ctx.issues.length !== before) return;
+}
 
+/** Values that the parameters of the figure cannot take, also when it has a later fault. */
+function questionAnswer(to: Reporter, question: Question, figure: KnownFigure | undefined): void {
+  if (question.type !== 'manipulative' || !figure?.source) return;
+  for (const [name, value] of Object.entries(question.answer as Record<string, number | boolean>))
+    if (
+      !isSettable(
+        figure.source.parameters!.find((item) => item.id === name)!,
+        value,
+      )
+    )
+      report(to, QUESTION, `"${name}" cannot be set to this value.`, ['answer', name]);
+}
+
+function questionExpressions(
+  to: Reporter,
+  question: Question,
+  figure: KnownFigure | undefined,
+): void {
   const expression = (at: YamlPath, check: () => unknown) => {
     try {
       check();
@@ -632,7 +707,7 @@ function questionReferences(
         }),
       );
   const program = figure?.program;
-  if (!program) return;
+  if (!program || !figure.sound) return;
   if (question.type === 'manipulative')
     question.checks!.forEach((check, i) =>
       expression(['checks', i, 'expression'], () =>
@@ -655,6 +730,7 @@ function questionEvaluation(
   figure: KnownFigure | undefined,
 ): void {
   const invalid = (message: string, at: YamlPath) => report(to, QUESTION, message, at);
+  const before = to.ctx.issues.length;
   const cases = question.feedback_cases ?? [];
   const same = (index: number) =>
     invalid('This feedback case would be a correct answer.', ['feedback_cases', index, 'answer']);
@@ -666,19 +742,21 @@ function questionEvaluation(
       });
       break;
     case 'expression': {
-      const values = sample(question, question.answer as string | number, false);
-      const usable = values.filter(Number.isFinite).length;
-      if (usable < (question.variables?.length ? 8 : 1)) {
-        invalid(
-          question.variables?.length
-            ? `The answer is defined at only ${usable} of the 32 test points of its variables.`
-            : 'The answer is undefined.',
-          ['answer'],
-        );
-        break;
-      }
-      cases.forEach((item, i) => {
-        const own = sample(question, item.answer as string | number, false);
+      const samples = answers(question).map(([answer, at]) => {
+        const values = sample(question, answer as string | number, false);
+        const usable = values.filter(Number.isFinite).length;
+        if (usable < (question.variables?.length ? 8 : 1))
+          invalid(
+            question.variables?.length
+              ? `The answer is defined at only ${usable} of the 32 test points of its variables.`
+              : 'The answer is undefined.',
+            at,
+          );
+        return values;
+      });
+      if (to.ctx.issues.length !== before) break;
+      const [values, ...others] = samples as [number[], ...number[][]];
+      others.forEach((own, i) => {
         const constant = question.equivalence === 'constant';
         if (equivalent(own, values, constant, question.tolerance)) same(i);
       });
@@ -687,30 +765,24 @@ function questionEvaluation(
     case 'matrix': {
       const answer = question.answer as Rows;
       const values = (rows: Rows) => rows.map((row) => row.map((item) => entryValue(item, false)));
-      const own = values(answer).flat();
-      if (own.some(Number.isNaN)) invalid('An entry of the answer is undefined.', ['answer']);
-      else if (own.includes(0) && relativeOnly(question.tolerance))
+      const [own, ...others] = answers(question).map(([rows, at]) => {
+        const found = values(rows as Rows);
+        if (found.flat().some(Number.isNaN)) invalid('An entry of the answer is undefined.', at);
+        return found;
+      }) as [number[][], ...number[][][]];
+      if (to.ctx.issues.length !== before) break;
+      if (own.flat().includes(0) && relativeOnly(question.tolerance))
         invalid('An entry of zero cannot use a relative tolerance alone.', ['tolerance']);
       else
-        cases.forEach((item, i) => {
-          const matching = matchingEntries(values(item.answer as Rows), answer, question.tolerance);
-          if (matching === own.length) same(i);
+        others.forEach((other, i) => {
+          if (matchingEntries(other, answer, question.tolerance) === own.flat().length) same(i);
         });
       break;
     }
     case 'manipulative': {
       if (!figure?.sound || !figure.program) break;
-      const { program, source } = figure;
+      const { program } = figure;
       const answer = question.answer as Record<string, number | boolean>;
-      const parameter = (name: string): ParameterSource =>
-        source!.parameters!.find((item) => item.id === name)!;
-      const wrong = Object.entries(answer).find(
-        ([name, value]) => !isSettable(parameter(name), value),
-      );
-      if (wrong) {
-        invalid(`"${wrong[0]}" cannot be set to this value.`, ['answer', wrong[0]]);
-        break;
-      }
       const failed = checksHold(question, program, answer).indexOf(false);
       if (failed >= 0) invalid('The answer does not satisfy this check.', ['checks', failed]);
       if (checksHold(question, program, {}).every(Boolean))

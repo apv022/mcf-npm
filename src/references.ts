@@ -1,6 +1,7 @@
 import { marked, type Token } from 'marked';
 import { protectMath } from './math.js';
-import type { Course, Lesson, Question, Rubric } from './model.js';
+import type { FigureSource } from './interactive/types.js';
+import type { Course, Lesson, Question, Rubric, Steps } from './model.js';
 
 export interface MarkdownReference {
   kind: 'link' | 'image';
@@ -10,11 +11,11 @@ export interface MarkdownReference {
 /**
  * Extract CommonMark links and images from Marked's token tree. This keeps
  * validation, copying, and rendering aligned for inline and reference forms.
- * Math is opaque: `$[a](b)$` holds no link.
+ * Math is opaque: `$[a](b)$` holds no link. `prices` is the rule of 1.2, see `protectMath`.
  */
-export function markdownReferences(source: string): MarkdownReference[] {
+export function markdownReferences(source: string, prices = false): MarkdownReference[] {
   const references: MarkdownReference[] = [];
-  const tokens = marked.lexer(protectMath(source).source, { async: false });
+  const tokens = marked.lexer(protectMath(source, prices).source, { async: false });
   marked.walkTokens(tokens, (token: Token) => {
     if (token.type === 'link' || token.type === 'image')
       references.push({ kind: token.type, href: decodeReferences(token.href) });
@@ -81,64 +82,71 @@ export function questionFields(question: Question): string[] {
   ].filter((text): text is string => !!text);
 }
 
-/** Every rich-content string of a figure or steps mapping. */
-function blockFields(value: unknown, key = ''): string[] {
-  if (Array.isArray(value)) return value.flatMap((item) => blockFields(item, key));
-  if (value && typeof value === 'object')
-    return Object.entries(value).flatMap(([name, item]) =>
-      name === 'extensions' ? [] : blockFields(item, name),
-    );
-  return typeof value === 'string' && RICH_KEYS.has(key) ? [value] : [];
-}
-// `label` and `text` are label text inside a view and rich elsewhere; reading a link in the
-// former costs nothing, because a label with Markdown link syntax would be a mistake anyway.
-const RICH_KEYS = new Set([
-  'title',
-  'caption',
-  'detail',
-  'content',
-  'hint',
-  'introduction',
-  'conclusion',
-  'prompt',
-  'explanation',
-  'feedback',
-]);
+const strings = (values: unknown[]): string[] =>
+  values.filter((value): value is string => typeof value === 'string' && value !== '');
+type Labelled = ReadonlyArray<{ label?: string }>;
+const labels = (items: Labelled | undefined) => (items ?? []).map((item) => item.label);
 
-/** Every rich-content string of a lesson. */
-export function lessonFields(lesson: Lesson): string[] {
+/** Every rich-content string of a figure. Labels inside a view are label text, not rich. */
+export function figureFields(figure: FigureSource): string[] {
+  const { parameters, definitions, observations, model, fallback } = figure;
+  return strings([
+    figure.title,
+    figure.caption,
+    fallback?.text,
+    ...(fallback?.table?.columns ?? []),
+    ...(fallback?.table?.rows ?? []).flat(),
+    ...labels(parameters),
+    ...(parameters ?? []).flatMap((item) => labels(item.choices)),
+    ...labels(definitions),
+    ...labels((observations ?? []).filter((item) => typeof item !== 'string')),
+    model?.time.label,
+    ...labels(model?.state),
+    ...figure.views.flatMap((view) => [
+      view.title,
+      ...(view.type === 'table' ? labels(view.columns) : []),
+      ...(['marks', 'nodes', 'events', 'components'] as const).flatMap((key) =>
+        ((view as unknown as Record<string, Array<{ detail?: string }>>)[key] ?? []).map(
+          (item) => item.detail,
+        ),
+      ),
+    ]),
+  ]);
+}
+/** Every rich-content string of a steps block, without those of its checks. */
+export function stepsFields(steps: Steps): string[] {
+  return strings([
+    steps.title,
+    steps.introduction,
+    steps.conclusion,
+    ...steps.steps.flatMap((step) => [step.title, step.content, step.hint]),
+  ]);
+}
+
+/** Every rich-content string of a lesson, or only those outside its objects. */
+export function lessonFields(lesson: Lesson, outside = false): string[] {
   return [
     ...rubricFields(lesson.rubrics),
     ...lesson.activities.flatMap((activity) => [
       activity.content,
-      ...activity.questions.flatMap(questionFields),
-      ...(activity.blocks ?? []).flatMap((block) =>
-        block.kind === 'figure'
-          ? [
-              ...blockFields(block.figure),
-              ...fallbackFields(block.figure.fallback),
-              ...(block.figure.parameters ?? []).map((item) => item.label),
-            ]
-          : block.kind === 'steps'
-            ? [
-                ...blockFields({ ...block.steps, steps: [] }),
-                ...block.steps.steps.flatMap((step) => [
-                  ...blockFields({ ...step, check: undefined }),
-                  ...(step.check ? questionFields(step.check as unknown as Question) : []),
-                ]),
-              ]
-            : [],
-      ),
+      ...(outside
+        ? []
+        : [
+            ...activity.questions.flatMap(questionFields),
+            ...(activity.blocks ?? []).flatMap((block) =>
+              block.kind === 'figure'
+                ? figureFields(block.figure as unknown as FigureSource)
+                : block.kind === 'steps'
+                  ? [
+                      ...stepsFields(block.steps),
+                      ...block.steps.steps.flatMap((step) =>
+                        step.check ? questionFields(step.check as unknown as Question) : [],
+                      ),
+                    ]
+                  : [],
+            ),
+          ]),
     ]),
-  ];
-}
-function fallbackFields(
-  fallback: { text?: string; table?: { columns: string[]; rows: unknown[][] } } | undefined,
-): string[] {
-  return [
-    ...(fallback?.text ? [fallback.text] : []),
-    ...(fallback?.table?.columns ?? []),
-    ...(fallback?.table?.rows ?? []).flat().filter((cell) => typeof cell === 'string'),
   ];
 }
 export { rubricFields };
@@ -148,7 +156,7 @@ export function referencedFiles(course: Course, lesson: Lesson): string[] {
   const files = new Set<string>();
   const directory = lesson.source.split('/').slice(0, -1);
   for (const field of [...lessonFields(lesson), ...rubricFields(course.rubrics)])
-    for (const { href } of markdownReferences(field)) {
+    for (const { href } of markdownReferences(field, course.mcf === '1.2-rc.1')) {
       if (isRemoteReference(href) || isUnsafeReference(href)) continue;
       const file = href.startsWith('asset:')
         ? course.assets?.find((asset) => asset.id === href.slice(6))?.source

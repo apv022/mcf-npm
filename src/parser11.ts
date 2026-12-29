@@ -121,8 +121,13 @@ const field = (at: YamlPath) =>
   at.map((key, i) => (typeof key === 'number' ? `[${key}]` : i ? `.${key}` : key)).join('');
 
 /** The portable code of a schema fault inside an object whose own code is `base`. */
-function schemaCode(error: SchemaError, base: string, value: unknown): string {
+function schemaCode(error: SchemaError, base: string, value: unknown, strict = false): string {
   const inner = error.definitions.at(-1)!;
+  // In 1.2 the code tells about the ID of the question alone, and only when it is text.
+  if (strict && base === 'MCF_QUESTION_FIELDS_INVALID' && inner === 'id')
+    return error.path.length === 1 && error.path[0] === 'id' && typeof value === 'string'
+      ? 'MCF_ID_INVALID'
+      : base;
   if (base === 'MCF_FIGURE_FIELDS_INVALID' || base === 'MCF_STEPS_INVALID') {
     // Section 37.1 of MCF 1.2: the code tells the part of the figure, not the kind of fault.
     if (error.definitions.includes('extensions') && error.keyword === 'propertyNames')
@@ -168,7 +173,7 @@ export function shapeFaults(
     const where = field(error.path);
     report(
       to,
-      schemaCode(error, base, at(value, error.path)),
+      schemaCode(error, base, at(value, error.path), !!to.ctx.v12),
       where ? `${where}: ${error.message}` : error.message,
       error.path,
     );
@@ -346,11 +351,16 @@ export function parseQuestion11(value: unknown, to: Reporter): Question | undefi
     return;
   }
   const definition = typeof type === 'string' ? definitionName(type) : 'common';
+  const start = to.ctx.issues.length;
+  to.ctx.v12?.questionCounts(to, data);
+  const counted = to.ctx.issues.length === start;
   if (!shape(to, 'MCF_QUESTION_FIELDS_INVALID', data, 'question', definition)) return;
   if (!extensions(to, data.extensions)) return;
   const before = to.ctx.issues.length;
-  questionRules(to, data);
-  to.ctx.v12?.questionShape(to, data as unknown as Question, before);
+  if (counted) {
+    questionRules(to, data);
+    to.ctx.v12?.questionShape(to, data as unknown as Question, before);
+  }
   const text = ({ id, text, feedback }: TextItem) => ({ id, text, feedback });
   const question: Question = {
     ...(data as unknown as Question),
@@ -365,7 +375,7 @@ export function parseQuestion11(value: unknown, to: Reporter): Question | undefi
     required: (data.required as boolean | undefined) ?? true,
     evaluation: evaluationOf(data as unknown as Question),
   };
-  if (to.ctx.issues.length !== before) to.ctx.faulty.add(question);
+  if (!counted || to.ctx.issues.length !== before) to.ctx.faulty.add(question);
   return question;
 }
 
@@ -687,10 +697,12 @@ async function assetFiles(to: Reporter, assets: Asset[]): Promise<void> {
 }
 
 /** Check the links and media targets of rich strings that stand in `file`. */
-async function richReferences(ctx: Context, file: string, fields: string[]): Promise<void> {
-  const to: Reporter = { ctx, file };
+export async function richReferences(to: Reporter, fields: string[]): Promise<void> {
+  const { ctx, file } = to;
   const directory = file.split('/').slice(0, -1);
-  const targets = new Set(fields.flatMap((text) => markdownReferences(text)).map((r) => r.href));
+  const targets = new Set(
+    fields.flatMap((text) => markdownReferences(text, !!ctx.v12)).map((r) => r.href),
+  );
   for (const href of targets) {
     if (href.startsWith('asset:')) {
       if (!ctx.assets.some((asset) => asset.id === href.slice(6)))
@@ -744,7 +756,7 @@ export async function parsePackage11(
   await assetFiles(to, ctx.assets);
   const cover = sound<string | undefined>('cover', undefined);
   if (cover) await packageFile(to, cover, ['cover']);
-  await richReferences(ctx, file, rubricFields(ctx.rubrics));
+  await richReferences({ ctx, file }, rubricFields(ctx.rubrics));
   const base = {
     ...manifest,
     mcf: ctx.version,
@@ -760,7 +772,8 @@ export async function parsePackage11(
     const text = await packageText(from, source, 'MCF_LESSON_FRONTMATTER_INVALID', at);
     if (text === undefined) return;
     const lesson = await parseLesson11(text, source, ctx);
-    await richReferences(ctx, source, lessonFields(lesson));
+    // The rules of 1.2 check questions, figures, and steps with the rest of each object.
+    await richReferences({ ctx, file: source }, lessonFields(lesson, !!ctx.v12));
     return lesson;
   };
   const uniqueLessons = (lessons: Lesson[]) =>
@@ -850,7 +863,10 @@ export async function parsePackage11(
     for (const [index, value] of data.questions.entries()) {
       const question = parseQuestion11(value, { ...own, at: ['questions', index] });
       if (!question) continue;
-      ctx.v12?.bankQuestion({ ...own, at: ['questions', index], objectId: question.id }, question);
+      await ctx.v12?.bankQuestion(
+        { ...own, at: ['questions', index], objectId: question.id },
+        question,
+      );
       bank.questions.push(question);
     }
     const {
@@ -866,7 +882,8 @@ export async function parsePackage11(
       ...(ext === undefined ? {} : { extensions: ext as ExtensionMap }),
     };
     duplicate(own, 'MCF_ID_DUPLICATE', idsOf(bank.questions), 'Question ID', ['questions']);
-    await richReferences(ctx, entry, bank.questions.flatMap(questionFields));
+    if (!ctx.v12)
+      await richReferences({ ctx, file: entry }, bank.questions.flatMap(questionFields));
     return bank;
   }
   return { ...base, kind };
