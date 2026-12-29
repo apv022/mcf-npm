@@ -15,7 +15,8 @@ import type {
 
 declare global {
   interface Window {
-    MCF_COURSE: CourseDefinition;
+    /** Set by pages that do not carry the course in a data block. */
+    MCF_COURSE?: CourseDefinition;
   }
 }
 
@@ -36,7 +37,9 @@ export interface Runtime {
 }
 let runtime: Runtime | undefined;
 
-const course = window.MCF_COURSE;
+const course =
+  window.MCF_COURSE ??
+  (JSON.parse(document.getElementById('mcf-course')!.textContent!) as CourseDefinition);
 if (location.protocol === 'file:') document.documentElement.classList.add('file-protocol');
 const state: ProgressState = loadState(course);
 /** Evaluation in the lesson at hand, with the types of 1.2 where the runtime is there. */

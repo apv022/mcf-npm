@@ -91,20 +91,23 @@ function pageData(
   rows: Map<Figure, Rows>,
   resolveAsset?: (relative: string) => string | undefined,
 ): string {
-  const json = (value: unknown) => JSON.stringify(value, null, 2).replace(/</g, '\\u003c');
-  const blocks = needsRuntime(course)
-    ? `\nwindow.MCF_LESSONS = ${JSON.stringify(
-        Object.fromEntries(
-          lessons.map((lesson) => [
-            lesson.id,
-            interactiveLesson(lesson, course, (figure) => rows.get(figure), resolveAsset),
-          ]),
-        ),
-      ).replace(/</g, '\\u003c')};`
-    : '';
-  return `<script>
-window.MCF_COURSE = ${json(data(course, false))};${blocks}
+  const json = (value: unknown, space?: number) =>
+    JSON.stringify(value, null, space).replace(/</g, '\\u003c');
+  if (!needsRuntime(course))
+    return `<script>
+window.MCF_COURSE = ${json(data(course, false), 2)};
 </script>`;
+  // Data blocks, not code: these pages work under `script-src 'self'`.
+  const block = (id: string, value: unknown) =>
+    `<script type="application/json" id="${id}">${json(value)}</script>`;
+  const interactive = Object.fromEntries(
+    lessons.map((lesson) => [
+      lesson.id,
+      interactiveLesson(lesson, course, (figure) => rows.get(figure), resolveAsset),
+    ]),
+  );
+  return `${block('mcf-course', data(course, false))}
+${block('mcf-lessons', interactive)}`;
 }
 const playerFile = (course: Course) =>
   path.join(readerRoot, needsRuntime(course) ? 'player12.js' : 'player.js');
@@ -187,7 +190,7 @@ function sidebar(course: Course, current?: string): string {
   return `<aside class="sidebar">
   <a href="../index.html">← Learning library</a>
   <h1>${escape(course.title)}</h1>
-  <div class="progress"><i data-progress-bar style="width:0"></i></div>
+  <div class="progress"><i data-progress-bar></i></div>
   <b data-progress>0%</b>
   <nav>
 ${course.chapters
@@ -294,12 +297,14 @@ async function updateLibrary(output: string, course: Course) {
   );
   await write(path.join(output, 'styles.css'), await readerStyles());
 }
-async function readerStyles(): Promise<string> {
+async function readerStyles(course?: Course): Promise<string> {
   const directory = path.join(readerRoot, 'styles');
-  const files = (await fs.readdir(directory)).filter((file) => file.endsWith('.css')).sort();
-  return (
-    await Promise.all(files.map((file) => fs.readFile(path.join(directory, file), 'utf8')))
-  ).join('\n');
+  const files = (await fs.readdir(directory))
+    .filter((file) => file.endsWith('.css'))
+    .sort()
+    .map((file) => path.join(directory, file));
+  if (course && needsRuntime(course)) files.unshift(path.join(readerRoot, 'runtime.css'));
+  return (await Promise.all(files.map((file) => fs.readFile(file, 'utf8')))).join('\n');
 }
 
 function mimeType(file: string): string {
@@ -372,7 +377,7 @@ async function inlineStandalone(
 
 function standaloneSidebar(course: Course): string {
   return `<aside class="sidebar"><h1>${escape(course.title)}</h1>
-  <div class="progress"><i data-progress-bar style="width:0"></i></div><b data-progress>0%</b><nav>
+  <div class="progress"><i data-progress-bar></i></div><b data-progress>0%</b><nav>
 ${course.chapters
   .map(
     (chapter) => `<div><div class="chapter-label">${escape(chapter.title)}</div>
@@ -406,7 +411,7 @@ ${lessonBody(lesson, course, resolveAsset)}
     .join('\n');
   const body = `<style>.standalone-lesson{display:none}.standalone-lesson.active{display:block}</style><div class="course-shell standalone"><div>${standaloneSidebar(course)}</div><main class="main"><div class="lesson"><section class="standalone-overview"><h1>${escape(course.title)}</h1><p>${escape(course.description ?? '')}</p><p>${escape((course.authors ?? []).join(', '))}</p></section>${sections}<div class="badge hidden"><div class="badge-mark">✓</div><h2>${kindLabel(course)[0].toUpperCase() + kindLabel(course).slice(1)} complete</h2><p>${escape(course.title)}</p><p>Completed <span data-completion-date></span></p></div></div></main></div>
 ${pageData(course, lessons, await datasetRows(course), resolveAsset)}`;
-  const styles = await readerStyles();
+  const styles = await readerStyles(course);
   const katexStyles = await fs.readFile(path.join(katexRoot, 'katex.min.css'), 'utf8');
   const html = page(
     course.title,
@@ -433,7 +438,7 @@ export async function compile(
   await fs.mkdir(path.join(staging, 'lessons'), { recursive: true });
   const courseData = data(course);
   await write(path.join(staging, 'course.json'), JSON.stringify(courseData, null, 2) + '\n');
-  await write(path.join(staging, 'styles.css'), await readerStyles());
+  await write(path.join(staging, 'styles.css'), await readerStyles(course));
   await fs.copyFile(playerFile(course), path.join(staging, 'player.js'));
   await fs.mkdir(path.join(staging, 'katex'), { recursive: true });
   await fs.copyFile(

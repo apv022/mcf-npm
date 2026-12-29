@@ -106,7 +106,7 @@
 
 /* ---- figure ------------------------------------------------------------------------- */
 
-.mcf-figure {
+.mcf-ui.mcf-figure {
   container: mcf-figure / inline-size;
   position: relative;
   margin: 1.5rem 0;
@@ -149,14 +149,14 @@
   font-size: 0.875em;
 }
 @container mcf-figure (min-width: 40rem) {
-  .mcf-has-panel .mcf-views {
+  .mcf-ui.mcf-has-panel .mcf-views {
     grid-template-columns: minmax(0, 1fr) 15.5rem;
     column-gap: 1.5rem;
   }
-  .mcf-has-panel .mcf-view {
+  .mcf-ui.mcf-has-panel .mcf-view {
     grid-column: 1;
   }
-  .mcf-has-panel .mcf-panel {
+  .mcf-ui.mcf-has-panel .mcf-panel {
     position: sticky;
     top: 1rem;
     grid-row: 1 / span 9;
@@ -166,17 +166,17 @@
   }
 }
 @container mcf-figure (min-width: 66rem) {
-  .mcf-has-panel .mcf-views {
+  .mcf-ui.mcf-has-panel .mcf-views {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 16rem;
   }
-  .mcf-has-panel .mcf-view {
+  .mcf-ui.mcf-has-panel .mcf-view {
     grid-column: auto;
   }
-  .mcf-has-panel .mcf-view:first-child:nth-last-child(2),
-  .mcf-has-panel .mcf-view:first-child:nth-last-child(4) {
+  .mcf-ui.mcf-has-panel .mcf-view:first-child:nth-last-child(2),
+  .mcf-ui.mcf-has-panel .mcf-view:first-child:nth-last-child(4) {
     grid-column: 1 / span 2;
   }
-  .mcf-has-panel .mcf-panel {
+  .mcf-ui.mcf-has-panel .mcf-panel {
     grid-column: 3;
   }
 }
@@ -680,11 +680,11 @@
   border-radius: 0.5rem;
 }
 @container mcf-figure (min-width: 32rem) and (max-width: 39.99rem) {
-  .mcf-panel {
+  .mcf-ui .mcf-panel {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .mcf-panel .mcf-readouts,
-  .mcf-panel .mcf-clock {
+  .mcf-ui .mcf-panel .mcf-readouts,
+  .mcf-ui .mcf-panel .mcf-clock {
     grid-column: 1 / -1;
   }
 }

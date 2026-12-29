@@ -32,7 +32,7 @@ button,
   border: 0;
   border-radius: 0.5rem;
   background: var(--brand);
-  color: white;
+  color: var(--on-brand);
   padding: 0.7rem 1rem;
   font-weight: 750;
   cursor: pointer;

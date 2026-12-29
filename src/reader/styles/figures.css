@@ -1,6 +1,15 @@
-.mcf-figure,
+/* The static form of figures and worked examples; dist/interactive/figures.css does the rest. */
+[data-mcf-figure],
 [data-mcf-steps] {
   margin: 1.5rem 0;
+}
+[data-mcf-figure] > .mcf-ui,
+[data-mcf-steps] > .mcf-ui {
+  margin: 0;
+}
+.mcf-ui {
+  --mcf-surface: var(--paper);
+  --mcf-ink: var(--ink);
 }
 .mcf-figure-fallback {
   overflow-x: auto;
@@ -15,6 +24,6 @@
   color: var(--muted);
   font-size: 0.95rem;
 }
-.mcf-step {
+.mcf-steps > ol > .mcf-step {
   margin-bottom: 1rem;
 }

@@ -39,9 +39,12 @@
       "import": "./dist/src/downlevel.js"
     },
     "./interactive": {
-      "types": "./dist/src/interactive/runtime.d.ts",
-      "import": "./dist/src/interactive/runtime.js"
+      "types": "./dist/src/interactive/index.d.ts",
+      "import": "./dist/src/interactive/index.js"
     },
+    "./figures.js": "./dist/interactive/figures.js",
+    "./figures.mjs": "./dist/interactive/figures.mjs",
+    "./figures.css": "./dist/interactive/figures.css",
     "./package.json": "./package.json"
   },
   "bin": {
@@ -49,6 +52,7 @@
   },
   "files": [
     "dist/src",
+    "dist/interactive",
     "dist/reader",
     "docs",
     "AGENTS.md",
@@ -58,7 +62,7 @@
   ],
   "scripts": {
     "clean": "node scripts/clean.mjs",
-    "build": "npm run clean && tsc && node scripts/build-reader.mjs",
+    "build": "npm run clean && tsc && node scripts/build-interactive.mjs && node scripts/build-reader.mjs",
     "mcf": "node dist/src/cli.js",
     "test": "npm run build && node --test \"dist/test/**/*.test.js\"",
     "test:browser": "npm run build && node scripts/prepare-browser.mjs && playwright test",
@@ -66,7 +70,8 @@
     "lint": "eslint src test browser scripts playwright.config.ts --max-warnings=0",
     "format:check": "prettier --check .",
     "compile:examples": "npm run build && node dist/src/cli.js compile examples/minimal --output courses && node dist/src/cli.js compile examples/calculus-i --output courses && node dist/src/cli.js compile examples/showcase --output courses",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "build:figures": "node scripts/build-interactive.mjs"
   },
   "engines": {
     "node": ">=20"

@@ -4,6 +4,7 @@
  */
 import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
+import process from 'node:process';
 import { gzipSync } from 'node:zlib';
 
 const out = process.argv[2] ?? 'dist/interactive';
@@ -32,5 +33,7 @@ await Promise.all([
 ]);
 for (const name of ['figures.js', 'figures.mjs', 'figures.css']) {
   const bytes = await readFile(`${out}/${name}`);
-  console.log(`${name}: ${bytes.length} bytes, ${gzipSync(bytes, { level: 9 }).length} gzip`);
+  process.stdout.write(
+    `${name}: ${bytes.length} bytes, ${gzipSync(bytes, { level: 9 }).length} gzip\n`,
+  );
 }

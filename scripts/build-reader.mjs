@@ -16,5 +16,7 @@ await Promise.all([
   bundle('main', 'player'),
   bundle('main12', 'player12'),
   bundle('library', 'library'),
+  // Written by build-interactive.mjs, which runs first.
+  cp('dist/interactive/figures.css', 'dist/reader/runtime.css'),
   cp('src/reader/styles', 'dist/reader/styles', { recursive: true }),
 ]);

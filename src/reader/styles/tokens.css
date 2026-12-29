@@ -8,6 +8,15 @@
   --paper: #fff;
   --background: #f4f8fa;
   --line: #d8e3e8;
+  --on-brand: #fff;
+  --tint: #f7fafb;
+  --tint-blue: #f5f8ff;
+  --selected: #dceaf0;
+  --good: #eaf6f1;
+  --warm: #fff9df;
+  --done: #63bd9c;
+  --control: #aebfc8;
+  color-scheme: light;
   font-family:
     Inter,
     ui-sans-serif,
@@ -18,4 +27,30 @@
     sans-serif;
   color: var(--ink);
   background: var(--background);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e6ecf2;
+    --muted: #a5b3c2;
+    --brand: #5cb3cf;
+    --brand-dark: #8bcfe4;
+    --success: #5fd0a5;
+    --danger: #ff9b8a;
+    --paper: #172029;
+    --background: #10171e;
+    --line: #2c3a46;
+    --on-brand: #07212b;
+    --tint: #1c2731;
+    --tint-blue: #1b2636;
+    --selected: #24414f;
+    --good: #17322b;
+    --warm: #332c14;
+    --done: #3b8f74;
+    --control: #566878;
+    color-scheme: dark;
+  }
+  /* Pictures are drawn for white paper. */
+  .lesson img {
+    background: #fff;
+  }
 }

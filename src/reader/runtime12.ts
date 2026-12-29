@@ -21,13 +21,8 @@ import type { InteractiveLesson } from '../render12.js';
 import type { Runtime } from './player.js';
 import type { QuestionDefinition } from './types.js';
 
-declare global {
-  interface Window {
-    MCF_LESSONS?: Record<string, InteractiveLesson>;
-  }
-}
-
-const lessons = window.MCF_LESSONS ?? {};
+const block = document.getElementById('mcf-lessons');
+const lessons: Record<string, InteractiveLesson> = block ? JSON.parse(block.textContent!) : {};
 const figures = new Map<string, FigureHandle>();
 const keyOf = (lesson: string, figure: string) => `${lesson}:${figure}`;
 
