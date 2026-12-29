@@ -512,8 +512,7 @@ function observationInput(setting: Setting): Part {
     const inputs = columns.map(({ type }, c) => {
       const input = el(document, 'input', {
         type: 'text',
-        class: 'mcf-text mcf-cell',
-        size: type === 'text' ? 16 : 7,
+        class: type === 'text' ? 'mcf-text mcf-cell mcf-words' : 'mcf-text mcf-cell',
         autocomplete: 'off',
         ...(type !== 'text' && { inputmode: 'decimal' }),
       });

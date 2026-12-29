@@ -39,6 +39,8 @@ interface LabelRequest {
   /** May be left out when there is no room. */
   optional?: boolean;
   small?: boolean;
+  /** Classes that give the name the colour of its line. */
+  look?: string;
   /** The mark's `data-key`, when a click on the label opens an explanation. */
   opens?: string;
 }
@@ -375,7 +377,7 @@ export class PlaneView implements View {
             {
               x: round(box.x),
               y: round(box.y + tall * 0.78),
-              class: `mcf-label${request.strong ? ' mcf-label-strong' : ''}${request.small ? ' mcf-label-small' : ''}${request.opens ? ' mcf-opens' : ''}`,
+              class: `mcf-label${request.strong ? ' mcf-label-strong' : ''}${request.small ? ' mcf-label-small' : ''}${request.opens ? ' mcf-opens' : ''}${request.look ?? ''}`,
               ...(request.opens && { 'data-for': request.opens }),
             },
             ...spans(request.runs, size * factor),
@@ -503,6 +505,11 @@ export class PlaneView implements View {
             key,
             runs,
             strong: source.emphasis === 'strong',
+            ...(source.series !== undefined || source.emphasis === 'muted'
+              ? {
+                  look: ` mcf-tinted mcf-s${source.series ?? 1} mcf-${source.emphasis ?? 'normal'}`,
+                }
+              : {}),
             at: label,
             ...(source.detail && { opens: key }),
           });

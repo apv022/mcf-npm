@@ -10,6 +10,7 @@
 .mcf-ui {
   --mcf-surface: var(--paper);
   --mcf-ink: var(--ink);
+  --mcf-panel: var(--tint);
 }
 .mcf-figure-fallback {
   overflow-x: auto;
