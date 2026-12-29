@@ -132,7 +132,7 @@ export function lessonBlocks(ctx: Context, file: string): LessonBlocks {
     if (isFigure) {
       if (!figureShape(to, value)) {
         // The ID stays known, so that a reference to this figure is not a second fault.
-        if (typeof value.id === 'string' && !blockIds.has(value.id)) {
+        if (typeof value.id === 'string' && value.id && !blockIds.has(value.id)) {
           blockIds.add(value.id);
           figures.set(value.id, { sound: false });
         } else unreadable = true;
@@ -350,8 +350,8 @@ function figureFields(to: Reporter, data: Data, refused: YamlPath[]): void {
     reserved(data.datasets, 'MCF_DATASET_INVALID', ['datasets']);
     reserved(object(data.model)?.state, 'MCF_MODEL_INVALID', ['model', 'state']);
   }
-  if (figure.model && accepted('model')) {
-    const { time } = figure.model;
+  if (object(figure.model)?.time && accepted('model', 'time')) {
+    const { time } = figure.model!;
     const at = ['model', 'time'];
     if (Math.round(time.end / time.step) > LIMITS.time_steps)
       report(to, LIMIT, `A run has at most ${LIMITS.time_steps} steps.`, at);
