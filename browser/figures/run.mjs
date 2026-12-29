@@ -10,13 +10,14 @@ import process from 'node:process';
 import { parseArgs } from 'node:util';
 import { compile } from '../../dist/src/compiler.js';
 import { launch, serve, STRICT } from './harness.mjs';
+import { conditions, host, speed } from './conditions.mjs';
 import { controls, questions, touch } from './interactions.mjs';
 import { survey } from './survey.mjs';
 
 const { values: options } = parseArgs({
   options: { only: { type: 'string' }, shots: { type: 'string' } },
 });
-const parts = { survey, controls, questions, touch };
+const parts = { survey, controls, questions, touch, conditions, host, speed };
 const chosen = options.only?.split(',') ?? Object.keys(parts);
 
 let passed = 0;
@@ -32,19 +33,17 @@ const check = (name, ok, detail) => {
 };
 
 const specification = path.resolve(process.env.MCF_SPEC_ROOT ?? '../mcf-spec');
+const course = path.join(specification, 'courses/interactive-showcase');
 const output = await mkdtemp(path.join(tmpdir(), 'mcf-figures-'));
 const { warn } = console;
 console.warn = () => undefined; // KaTeX notes about units in the course
-const { directory } = await compile(
-  path.join(specification, 'courses/interactive-showcase'),
-  output,
-);
+const { directory } = await compile(course, output);
 console.warn = warn;
 const folders = { '/course/': directory, '/dist/': path.resolve('dist') };
 // Pictures are taken with the `style` attributes of KaTeX allowed, so that formulas look right.
 const server = await serve(
   folders,
-  {},
+  { '/large.css': ':root { font-size: 200%; }' },
   options.shots ? `${STRICT}; style-src-attr 'unsafe-inline'` : STRICT,
 );
 const browser = await launch();
@@ -57,6 +56,9 @@ try {
         browser,
         origin: server.origin,
         folder: directory,
+        course,
+        folders,
+        say: (text) => process.stdout.write(`${text}\n`),
         shots: options.shots,
         check,
       });

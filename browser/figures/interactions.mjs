@@ -29,7 +29,7 @@ async function courseOf(folder) {
   return { figures, questions };
 }
 
-export async function controls({ browser, origin, folder, check }) {
+export async function controls({ browser, origin, check }) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const open = async (lesson) => {
     const page = await context.newPage();
