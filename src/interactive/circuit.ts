@@ -127,8 +127,6 @@ export class CircuitView implements View {
             : 0;
         }),
       );
-    const padLeft = Math.min(side(left), available * 0.3);
-    const padRight = right > left ? Math.min(side(right), available * 0.3) : 20;
     // The shortest component must hold its symbol.
     const shortest = Math.min(
       99,
@@ -136,10 +134,18 @@ export class CircuitView implements View {
         .filter(({ type, from }) => from && type !== 'wire')
         .map(({ from, to }) => Math.abs(from![0] - to![0]) + Math.abs(from![1] - to![1])),
     );
+    // What is left beside the smallest readable drawing goes to the labels at the sides.
+    const room = available - (right - left) * Math.max(24, 40 / shortest);
+    let padLeft = side(left);
+    let padRight = right > left ? side(right) : 20;
+    if (padLeft + padRight > room) {
+      if (padLeft > padRight) padLeft = Math.max(20, room - padRight);
+      else padRight = Math.max(20, room - padLeft);
+    }
     const wanted = Math.min(64, Math.max(30, 74 / shortest));
     const unit = Math.min(wanted, (available - padLeft - padRight) / Math.max(1, right - left));
     const scale = Math.min(1, (unit * shortest) / 52);
-    const padTop = size * 2.2;
+    const padTop = size * 1.25 + 26;
     const padBottom = size * 2.2 + 12;
     const width = padLeft + padRight + (right - left) * unit;
     const height = padTop + padBottom + (bottom - top) * unit;

@@ -59,13 +59,17 @@ export async function survey({ browser, origin, folder, shots, check }) {
         check(`${at}: every question has an input`, !found.inputs);
         const problems = await seen.all();
         check(`${at}: nothing on the console`, !problems.length, problems.slice(0, 5));
-        if (shots)
+        // A tall window: Playwright gives up touch emulation for parts taller than the window.
+        if (shots) {
+          await page.setViewportSize({ width, height: 2600 });
+          await page.waitForTimeout(100);
           for (const [n, part] of (
             await page.locator('[data-mcf-figure], [data-mcf-steps]').all()
           ).entries())
             await part.screenshot({
               path: path.join(shots, `${name}-${n + 1}-${width}-${colorScheme}.png`),
             });
+        }
         await page.close();
       }
       await context.close();

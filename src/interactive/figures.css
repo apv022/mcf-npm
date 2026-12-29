@@ -26,6 +26,9 @@
   font-family: var(--mcf-font, inherit);
   font-size: var(--mcf-font-size, 1rem);
   line-height: 1.5;
+  /* Phones would enlarge some texts after the drawings were measured. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -110,7 +113,7 @@
   container: mcf-figure / inline-size;
   position: relative;
   margin: 1.5rem 0;
-  padding: 1rem;
+  padding: clamp(0.625rem, 3vw, 1rem);
   background: var(--_surface);
   border: 1px solid var(--_rule);
   border-radius: var(--mcf-radius, 0.75rem);
@@ -1067,7 +1070,7 @@
 
 .mcf-ui.mcf-steps {
   margin: 1.5rem 0;
-  padding: 1rem;
+  padding: clamp(0.625rem, 3vw, 1rem);
   background: var(--_surface);
   border: 1px solid var(--_rule);
   border-radius: var(--mcf-radius, 0.75rem);

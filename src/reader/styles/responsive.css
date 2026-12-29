@@ -74,6 +74,11 @@
 }
 
 @media (max-width: 600px) {
+  /* Drawings get the width that the padding of the activity would take. */
+  [data-mcf-figure],
+  [data-mcf-steps] {
+    margin-inline: -0.85rem;
+  }
   .course-grid {
     grid-template-columns: 1fr;
   }

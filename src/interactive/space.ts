@@ -552,6 +552,8 @@ export class SpaceView implements View {
       line([farX, Y.minimum, value], [farX, Y.maximum, value], 'mcf-grid');
     }
     const centre = project([(X.minimum + X.maximum) / 2, (Y.minimum + Y.maximum) / 2, farZ]);
+    // Numbers of two axes can meet at a corner; the first one stays.
+    const written: { x: number; y: number; w: number }[] = [];
     const write = (
       axis: AxisSource,
       list: { value: number; text: string }[],
@@ -579,15 +581,20 @@ export class SpaceView implements View {
         const along = Math.hypot(t[0] - p[0], t[1] - p[1]);
         const need = Math.abs(nx) * size * 1.3 + Math.abs(ny) * (w + size * 0.6);
         if (along - used < need) continue;
+        const reach = 6 + (Math.abs(nx) * w + Math.abs(ny) * size) / 2;
+        const spot = { x: t[0] + nx * reach, y: t[1] + ny * reach, w };
+        const meets = (other: typeof spot) =>
+          Math.abs(other.x - spot.x) < (other.w + w) / 2 + 4 && Math.abs(other.y - spot.y) < size;
+        if (written.some(meets)) continue;
+        written.push(spot);
         used = along;
         widest = Math.max(widest, w);
-        const reach = 6 + (Math.abs(nx) * w + Math.abs(ny) * size) / 2;
         back.push(
           s(
             'text',
             {
-              x: round(t[0] + nx * reach),
-              y: round(t[1] + ny * reach + size * 0.32),
+              x: round(spot.x),
+              y: round(spot.y + size * 0.32),
               class: 'mcf-tick',
               'text-anchor': 'middle',
             },

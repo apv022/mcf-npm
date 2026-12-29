@@ -68,7 +68,7 @@ export class FlowView implements View {
     const labels = edges.map(({ label }) =>
       label ? wrap(parseLabel(label), size * 9, measure) : [],
     );
-    const attempt = (across: boolean, limit: number) => {
+    const attempt = (across: boolean, limit: number, gap = 1.6) => {
       const shapes = nodes.map((node) => this.shapeOf(node, limit));
       const result = layout(
         shapes.map(({ w, h }) => (across ? { breadth: h, depth: w } : { breadth: w, depth: h })),
@@ -81,7 +81,7 @@ export class FlowView implements View {
             ...(across ? { breadth: h, depth: w && w + 10 } : { breadth: w, depth: h && h + 6 }),
           };
         }),
-        across ? size * 1.8 : size * 1.6,
+        across ? size * 1.8 : size * gap,
         across ? size * 3 : size * 2.4,
       );
       const loops = edges.some(({ from, to }) => from === to) ? size * 3 : 0;
@@ -95,12 +95,13 @@ export class FlowView implements View {
     };
     // Prefer the authored direction; on a narrow screen the graph runs down in narrower boxes.
     const right = this.source.direction === 'right';
-    const attempts: [boolean, number][] = [
+    const attempts: [boolean, number, number?][] = [
       [right, size * 13],
       [right, size * 9.5],
       ...(right ? ([[false, size * 13]] as [boolean, number][]) : []),
       [false, size * 9.5],
-      [false, size * 7],
+      [false, size * 7, 0.9],
+      [false, size * 5.5, 0.9],
     ];
     let chosen = attempt(...attempts[0]!);
     for (const next of attempts.slice(1)) {
@@ -114,6 +115,7 @@ export class FlowView implements View {
 
     const drawn: V[] = [];
     const texts: V[] = [];
+    const tags: Tag[] = [];
     // Labels can reach further than the boxes.
     let low = 0;
     let high = chosen.width;
@@ -186,26 +188,30 @@ export class FlowView implements View {
         }
       }
       if (place && labels[k]!.length) {
-        const long = Math.max(...labels[k]!.map((runs) => measure.runs(runs)));
-        const from = place[0] - (anchor === 'end' ? long : anchor === 'middle' ? long / 2 : 0);
-        low = Math.min(low, from);
-        high = Math.max(high, from + long);
-        labels[k]!.forEach((runs, n, all) =>
-          texts.push(
-            s(
-              'text',
-              {
-                x: round(place[0]),
-                y: round(place[1] + (n - (all.length - 1) / 2) * size * 1.25 + size * 0.33),
-                class: 'mcf-label mcf-edge-label',
-                'text-anchor': anchor,
-              },
-              ...spans(runs, size),
-            ),
-          ),
-        );
+        const w = Math.max(...labels[k]!.map((runs) => measure.runs(runs)));
+        const shift = anchor === 'end' ? -w / 2 : anchor === 'start' ? w / 2 : 0;
+        tags.push({ k, x: place[0] + shift, y: place[1], w, h: labels[k]!.length * size * 1.25 });
       }
     });
+    separate(tags, size * 0.6);
+    for (const { k, x, y, w } of tags) {
+      low = Math.min(low, x - w / 2);
+      high = Math.max(high, x + w / 2);
+      labels[k]!.forEach((runs, n, all) =>
+        texts.push(
+          s(
+            'text',
+            {
+              x: round(x),
+              y: round(y + (n - (all.length - 1) / 2) * size * 1.25 + size * 0.33),
+              class: 'mcf-label mcf-edge-label',
+              'text-anchor': 'middle',
+            },
+            ...spans(runs, size),
+          ),
+        ),
+      );
+    }
     nodes.forEach((node, k) => {
       const [x, y] = at(result.nodes[k]!);
       const { lines, w, h } = shapes[k]!;
@@ -260,9 +266,11 @@ export class FlowView implements View {
       'viewBox',
       `${round(low - extra / 2)} ${round(-extra / 2)} ${round(width)} ${round(height)}`,
     );
-    this.svg.setAttribute('width', String(round(width)));
-    this.svg.setAttribute('height', String(round(height)));
-    const wide = width > available + 1;
+    // A little too wide is drawn smaller; what does not fit then scrolls.
+    const scale = Math.max(0.8, Math.min(1, available / width));
+    this.svg.setAttribute('width', String(round(width * scale)));
+    this.svg.setAttribute('height', String(round(height * scale)));
+    const wide = width * scale > available + 1;
     this.element.toggleAttribute('data-wide', wide);
     if (wide) this.element.setAttribute('tabindex', '0');
     else this.element.removeAttribute('tabindex');
@@ -296,6 +304,32 @@ export class FlowView implements View {
         return item;
       }),
     );
+  }
+}
+
+/** The label of an edge, by its centre. */
+interface Tag {
+  k: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+/** Moves labels that stand on each other apart along the row, keeping their order. */
+function separate(tags: Tag[], gap: number): void {
+  const row = [...tags].sort((a, b) => a.x - b.x);
+  for (let round = 0; round < 8; round++) {
+    let moved = false;
+    for (let i = 0; i < row.length; i++)
+      for (let j = i + 1; j < row.length; j++) {
+        const [a, b] = [row[i]!, row[j]!];
+        const missing = (a.w + b.w) / 2 + gap - (b.x - a.x);
+        if (missing < 0.5 || Math.abs(a.y - b.y) >= (a.h + b.h) / 2) continue;
+        a.x -= missing / 2;
+        b.x += missing / 2;
+        moved = true;
+      }
+    if (!moved) return;
   }
 }
 
