@@ -1,5 +1,9 @@
 # Known limitations
 
+- MCF 1.2-rc.1 is a candidate; its support here follows the candidate, not a
+  released standard. See [figures](figures.md) for the limits of the runtime.
+- The figure runtime was tested in Chromium only, and with no screen reader.
+
 - Static output cannot deliver files to an instructor or finalize manual grades.
 - Remote content is not fetched; YouTube playback requires network access and
   may require HTTP rather than `file://`.

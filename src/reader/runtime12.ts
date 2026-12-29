@@ -86,7 +86,11 @@ export const runtime12: Runtime = {
       question.figure === undefined
         ? null
         : (figures.get(keyOf(lessonId, question.figure)) ?? null);
+    // The prompt names the input.
+    const prompt = target.closest('.question')?.querySelector('.prompt');
+    if (prompt) prompt.id ||= `prompt-${lessonId}-${question.id}`;
     mountQuestionInput(target, question as unknown as QuestionSource, {
+      ...(prompt ? { labelledBy: prompt.id } : {}),
       renderRich: richOf(lessons[lessonId]!),
       figure,
       ...(response === undefined ? {} : { response: response as QuestionInputOptions['response'] }),

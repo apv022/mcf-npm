@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0-rc.1 (not released)
+
+Supports the 1.2-rc.1 candidate of MCF beside 1.0 and 1.1. The candidate can change.
+
+- Reads and validates 1.2-rc.1 packages: `figure` and `steps` blocks, the question
+  types `expression`, `matrix`, `manipulative`, `observation`, and `code`, and
+  `feedback_cases`. Validation uses the published schemas.
+- Evaluates the new question types (`mcf-npm/evaluate`).
+- New runtime for figures (`mcf-npm/interactive`, `figures.js`, `figures.css`):
+  plots, diagrams, 3D scenes, flow graphs, timelines, circuits, tables, and models
+  that run in time; worked examples; inputs for the new question types.
+- Compiled 1.2 pages are interactive offline and keep the static fallback for
+  readers without scripts and for print. They hold their data in JSON blocks, so
+  that they work with `script-src 'self'`; 1.0 and 1.1 pages are unchanged there.
+- `mcf downlevel` writes an MCF 1.1 package.
+- The static reader has dark colours and wide tables scroll on small screens.
+- Archives are read strictly.
+
 ## 1.1.0
 
 - Added exact manifest-first dispatch for MCF 1.0 and MCF 1.1.

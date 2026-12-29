@@ -5,6 +5,15 @@
 pools/orders, restores responses, wires controls, scores submissions, evaluates
 completion, and updates progress.
 
+Courses with 1.2 figures, steps, or question types get `player12.js`
+(`src/reader/main12.ts`), which adds the runtime of `src/interactive` through
+`src/reader/runtime12.ts`; other courses keep the small player. Their pages carry
+the course in `<script type="application/json">` blocks (`mcf-course`,
+`mcf-lessons`) instead of an inline script. The page shows the static form first;
+the runtime mounts over it. KaTeX positions formulas with `style` attributes, so a
+host with a content security policy needs `style-src-attr 'unsafe-inline'` for
+the formulas. The runtime itself needs only `script-src 'self'; style-src 'self'`.
+
 Matching responses are shuffled independently, persisted, and disabled in other
 controls when reuse is false. Ordering is a persisted shuffled list with
 keyboard buttons; authored answer order is never its initial presentation.

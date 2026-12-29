@@ -1,7 +1,7 @@
 /**
  * Browser checks of the figure runtime with the showcase course of the specification.
  *   node browser/figures/run.mjs [--only survey,...] [--shots DIR]
- * Run `npm run build` first. MCF_SPEC_ROOT names the specification (default ../mcf-spec).
+ * Run `npm run build` first. MCF_SPEC_ROOT names the specification (default test/vendor/mcf-spec).
  */
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -32,7 +32,7 @@ const check = (name, ok, detail) => {
   }
 };
 
-const specification = path.resolve(process.env.MCF_SPEC_ROOT ?? '../mcf-spec');
+const specification = path.resolve(process.env.MCF_SPEC_ROOT ?? 'test/vendor/mcf-spec');
 const course = path.join(specification, 'courses/interactive-showcase');
 const output = await mkdtemp(path.join(tmpdir(), 'mcf-figures-'));
 const { warn } = console;

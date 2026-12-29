@@ -1,8 +1,10 @@
 # mcf-npm
 
 `mcf-npm` validates Modular Curriculum Format (MCF) 1.0 and 1.1 packages and
-compiles course packages into an offline static reader. MCF source version and
-the npm package version are independent: `mcf-npm@1.1.0` is an implementation
+compiles course packages into an offline static reader. It also supports the
+1.2-rc.1 candidate: interactive figures, worked examples, and the question types
+that go with them. The candidate can still change. MCF source version and the
+npm package version are independent: `mcf-npm@1.1.0` is an implementation
 release, not an alias for the MCF 1.1 source contract.
 
 The implementation dispatches from `manifest.yaml` before version-specific
@@ -75,6 +77,38 @@ The package does not expose a source writer or migration API. Its capability
 declaration intentionally claims no complete MCF conformance class until every
 mandatory class-level behavior is covered.
 
+### Interactive figures
+
+`mcf-npm/interactive` shows the figures, worked examples, and question inputs of
+MCF 1.2-rc.1 in any page, without a framework and without network access:
+
+```ts
+import { mountFigure } from 'mcf-npm/interactive';
+import 'mcf-npm/figures.css';
+
+const handle = mountFigure(element, figure, { renderRich, resolveAsset });
+```
+
+Without a bundler, load `dist/interactive/figures.js` (it defines `MCFFigures`)
+and `dist/interactive/figures.css`. See [figures](docs/figures.md) for the API,
+embedding, and theming.
+
+### Export paths
+
+| Path                                                 | Content                                | Browser                        |
+| ---------------------------------------------------- | -------------------------------------- | ------------------------------ |
+| `mcf-npm`                                            | parsing, validation, compiling         | no                             |
+| `mcf-npm/model`                                      | types                                  | yes                            |
+| `mcf-npm/parser`, `/package`                         | reading packages                       | with shims for `node:` modules |
+| `mcf-npm/render`                                     | static HTML of lessons                 | with a shim for `node:path`    |
+| `mcf-npm/evaluate`                                   | evaluation of responses                | yes                            |
+| `mcf-npm/features`, `/downlevel`                     | features of a package; writing MCF 1.1 | no                             |
+| `mcf-npm/interactive`                                | runtime for figures                    | yes                            |
+| `mcf-npm/figures.js`, `/figures.mjs`, `/figures.css` | the runtime as single files            | yes                            |
+
+`mcf downlevel COURSE --output DIR` writes an MCF 1.1 package for readers that do
+not know the candidate; figures become their fallback text.
+
 ## Static reader behavior
 
 Directory and `--single-file` output preserve the same lesson/activity order and
@@ -97,19 +131,16 @@ npm run lint
 npx tsc --noEmit
 npm test
 npm run compile:examples
-npm run test:browser
+npm run test:browser    # reader and figures, in Chromium
+npm run test:figures    # figures only
 npm pack --dry-run
 ```
 
-Canonical conformance tests reference the adjacent `mcf-spec` checkout rather
-than copying its corpus. Set up the repositories as siblings:
+Tests use a copy of the specification's conformance material in
+`test/vendor/mcf-spec` (`scripts/sync-spec.mjs` renews it). `MCF_SPEC_ROOT` names
+another checkout.
 
-```text
-parent/
-├── mcf-npm/
-└── mcf-spec/
-```
-
-See [architecture](docs/architecture.md), [authoring](docs/authoring.md),
+For agents and new contributors: [AGENTS.md](AGENTS.md) and
+[docs/HANDOFF.md](docs/HANDOFF.md). See [architecture](docs/architecture.md), [authoring](docs/authoring.md),
 [API and CLI migration](docs/migration-1.1.md), and
 [conformance status](docs/conformance.md).
