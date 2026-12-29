@@ -114,11 +114,16 @@ export class FlowView implements View {
 
     const drawn: V[] = [];
     const texts: V[] = [];
+    // Labels can reach further than the boxes.
+    let low = 0;
+    let high = chosen.width;
     edges.forEach((edge, k) => {
       const from = index.get(edge.from)!;
       const to = index.get(edge.to)!;
       const line = `mcf-line mcf-edge mcf-${edge.line ?? 'solid'}`;
       let place: [number, number] | null = null;
+      // Labels of edges between the same two nodes stand on the outer sides of the pair.
+      let anchor: 'start' | 'middle' | 'end' = 'middle';
       if (from === to) {
         const [x, y] = at(result.nodes[from]!);
         const { w } = shapes[from]!;
@@ -145,7 +150,7 @@ export class FlowView implements View {
           );
         const turn =
           twins.length > 1 ? twins.findIndex(({ n }) => n === k) - (twins.length - 1) / 2 : 0;
-        const bend = turn * size * 1.7 * (across ? 1 : 1);
+        const bend = turn * size * 1.7;
         // Ends sit on the outlines, in the direction of the next point.
         if (turn)
           points.splice(1, 0, [
@@ -172,10 +177,19 @@ export class FlowView implements View {
         if (labels[k]!.length) {
           const spot = result.labels[k]!;
           const [x, y] = at(spot);
-          place = [x + (across ? 0 : bend * 1.1), y + (across ? bend * 1.1 : 0)];
+          if (across)
+            place = [x, y + bend * 1.1 + (Math.sign(turn) * (labels[k]!.length + 0.2) * size) / 2];
+          else {
+            place = [x + bend * 0.75 + Math.sign(turn) * 7, y];
+            if (turn) anchor = turn < 0 ? 'end' : 'start';
+          }
         }
       }
-      if (place && labels[k]!.length)
+      if (place && labels[k]!.length) {
+        const long = Math.max(...labels[k]!.map((runs) => measure.runs(runs)));
+        const from = place[0] - (anchor === 'end' ? long : anchor === 'middle' ? long / 2 : 0);
+        low = Math.min(low, from);
+        high = Math.max(high, from + long);
         labels[k]!.forEach((runs, n, all) =>
           texts.push(
             s(
@@ -184,12 +198,13 @@ export class FlowView implements View {
                 x: round(place[0]),
                 y: round(place[1] + (n - (all.length - 1) / 2) * size * 1.25 + size * 0.33),
                 class: 'mcf-label mcf-edge-label',
-                'text-anchor': 'middle',
+                'text-anchor': anchor,
               },
               ...spans(runs, size),
             ),
           ),
         );
+      }
     });
     nodes.forEach((node, k) => {
       const [x, y] = at(result.nodes[k]!);
@@ -239,11 +254,11 @@ export class FlowView implements View {
       );
     });
     const extra = Math.max(0, size);
-    const width = chosen.width + extra;
+    const width = high - low + extra;
     const height = chosen.height + extra;
     this.svg.setAttribute(
       'viewBox',
-      `${round(-extra / 2)} ${round(-extra / 2)} ${round(width)} ${round(height)}`,
+      `${round(low - extra / 2)} ${round(-extra / 2)} ${round(width)} ${round(height)}`,
     );
     this.svg.setAttribute('width', String(round(width)));
     this.svg.setAttribute('height', String(round(height)));

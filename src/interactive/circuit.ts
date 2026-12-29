@@ -174,7 +174,7 @@ export class CircuitView implements View {
           );
           placer.take({ x: x - 12, y, w: 24, h: 24 });
         } else {
-          content.push(s('circle', { cx: round(x), cy: round(y), r: 4, class: 'mcf-solid' }));
+          content.push(s('circle', { cx: round(x), cy: round(y), r: 4, class: 'mcf-filled' }));
           placer.take({ x: x - 5, y: y - 5, w: 10, h: 10 });
         }
         rise = 10;
@@ -199,8 +199,8 @@ export class CircuitView implements View {
                 d: `M${round(-half)} 0H${round(-r)}M${round(r)} 0H${round(half)}M${round(-r)} 0L${on ? `${round(r)} 0` : `${round(r * 0.75)} ${round(-r * 0.95)}`}`,
                 class: 'mcf-line',
               }),
-              s('circle', { cx: round(-r), cy: 0, r: 3, class: 'mcf-solid' }),
-              s('circle', { cx: round(r), cy: 0, r: 3, class: 'mcf-solid' }),
+              s('circle', { cx: round(-r), cy: 0, r: 3, class: 'mcf-filled' }),
+              s('circle', { cx: round(r), cy: 0, r: 3, class: 'mcf-filled' }),
             ),
           );
           rise = 17 * scale;
@@ -220,7 +220,7 @@ export class CircuitView implements View {
                 { transform: scale < 1 ? `scale(${round(scale * 10) / 10})` : undefined },
                 body ? s('path', { d: body, class: 'mcf-body' }) : null,
                 s('path', { d: path, class: 'mcf-line' }),
-                solid ? s('path', { d: solid, class: 'mcf-solid' }) : null,
+                solid ? s('path', { d: solid, class: 'mcf-filled' }) : null,
                 letter
                   ? s(
                       'text',
@@ -329,7 +329,7 @@ export class CircuitView implements View {
           cx: round(x),
           cy: round(y),
           r: 3.6,
-          class: 'mcf-solid mcf-circuit-part',
+          class: 'mcf-filled mcf-circuit-part',
         });
       });
     this.svg.setAttribute('viewBox', `0 0 ${round(width)} ${round(height)}`);

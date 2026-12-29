@@ -59,6 +59,8 @@
   }
   table {
     display: block;
+    /* Holds the hidden MathML of KaTeX, which is positioned absolutely. */
+    position: relative;
     max-width: 100%;
     overflow-x: auto;
   }

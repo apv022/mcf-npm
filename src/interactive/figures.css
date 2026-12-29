@@ -632,7 +632,7 @@
 .mcf-ui .mcf-circuit .mcf-line {
   stroke-width: 1.75;
 }
-.mcf-ui .mcf-solid {
+.mcf-ui .mcf-filled {
   fill: var(--_c, var(--_ink));
 }
 .mcf-ui .mcf-body {
@@ -684,7 +684,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .mcf-ui .mcf-panel .mcf-readouts,
-  .mcf-ui .mcf-panel .mcf-clock {
+  .mcf-ui .mcf-panel .mcf-clock,
+  .mcf-ui .mcf-panel .mcf-reset {
     grid-column: 1 / -1;
   }
 }
@@ -1019,6 +1020,7 @@
   color: var(--_ink);
 }
 .mcf-ui .mcf-data {
+  position: relative;
   display: grid;
   gap: 1rem;
   max-height: 28rem;
@@ -1032,6 +1034,7 @@
   padding-inline-start: 1.5rem;
 }
 .mcf-ui .mcf-table-wrap {
+  position: relative;
   max-width: 100%;
   overflow-x: auto;
 }
@@ -1092,6 +1095,7 @@
 }
 .mcf-ui .mcf-step-content,
 .mcf-ui .mcf-step-check {
+  position: relative;
   overflow-x: auto;
   overflow-y: hidden;
 }
