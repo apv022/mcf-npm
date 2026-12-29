@@ -41,6 +41,6 @@ pass the text in `datasets`. Mount after the static HTML is in the page, never o
 - The questions about the text of the candidate are with the specification work; the readings
   taken are in the comments of the code they concern. If the candidate changes, run
   `scripts/sync-spec.mjs`, then `npm test`.
-- npm reports a low-severity advisory for KaTeX up to 0.18.1 (GHSA-238p-pmpm-9mq7, prototype pollution
-  and `trust`). This package passes `trust: false`; there was no fixed version to move to.
+- KaTeX is 0.16; a low-severity advisory (GHSA-238p-pmpm-9mq7, prototype pollution and `trust`) covers
+  versions up to 0.18.1. This package passes `trust: false`. Moving to 0.19 needs a look at all formulas.
 - `mcf-python` still has the 1.1 reader; `npm run sync:python-reader` copies only that one.
