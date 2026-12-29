@@ -20,6 +20,7 @@ Supports the 1.2-rc.1 candidate of MCF beside 1.0 and 1.1. The candidate can cha
 - Follows the corrected candidate (mcf-spec `e7d70a7`): limits on ticks and feedback
   cases, faults of every sound part of a figure, missing files in rich content before
   expressions, and the edges of 1.1 output.
+- A figure or steps block with an optional extension stays in the lesson.
 - A `repeat` with bounds beyond 2^53 no longer runs forever, and the work of drawing
   a figure once is bounded.
 - Links to packaged SVG and HTML files download them instead of opening a page that

@@ -37,6 +37,7 @@ import {
   relativeOnly,
   report,
   richReferences,
+  shape,
   shapeFaults,
   type Context,
   type Reporter,
@@ -145,21 +146,19 @@ export function lessonBlocks(ctx: Context, file: string): LessonBlocks {
       });
       return { kind: 'figure', figure };
     }
-    const own = stepsShape(to, value);
+    // A fault of shape ends the work on a block, its checks included.
+    if (!stepsShape(to, value)) return;
     const steps = value as unknown as Steps & StepsSource;
-    if (Array.isArray(value.steps))
-      value.steps.forEach((step, index) => {
-        const check = object(object(step)?.check);
-        if (!check || own.has(index)) return;
-        const question = parseQuestion11(check, { ...to, at: ['steps', index, 'check'] });
-        if (typeof check.id === 'string') checkIds.push(check.id);
-        if (question)
-          checks.push({
-            question,
-            to: { ...to, at: ['steps', index, 'check'], objectId: question.id },
-          });
-      });
-    if (own.size) return;
+    steps.steps.forEach(({ check }, index) => {
+      if (!check) return;
+      const question = parseQuestion11(check, { ...to, at: ['steps', index, 'check'] });
+      if (typeof check.id === 'string') checkIds.push(check.id);
+      if (question)
+        checks.push({
+          question,
+          to: { ...to, at: ['steps', index, 'check'], objectId: question.id },
+        });
+    });
     register(to, value, info);
     duplicate(to, 'MCF_ID_DUPLICATE', ids(steps.steps), 'Step ID', ['steps']);
     stepsTasks.push(async () => {
@@ -254,8 +253,8 @@ function figureShape(to: Reporter, figure: Data): boolean {
   const refused = shapeFaults(to, FIELDS, figure, 'figure').map((error) => error.path);
   figureFields(to, figure, refused);
   if (!sound()) return false;
-  extensions(to, figure.extensions);
-  return sound();
+  // An optional extension leaves a note, which is no fault.
+  return extensions(to, figure.extensions);
 }
 
 /** Too many items of any kind, also when the figure has other faults. */
@@ -435,16 +434,12 @@ function markFields(
   }
 }
 
-/** Shape of a steps block. Returns the numbers of the steps, or -1, whose shape is wrong. */
-function stepsShape(to: Reporter, steps: Data): Set<number> {
-  const faulty = new Set<number>();
+/** Stage 3 for a steps block. Returns whether it has the right shape. */
+function stepsShape(to: Reporter, steps: Data): boolean {
   const before = to.ctx.issues.length;
   count(to, steps.steps, LIMITS.steps, 'steps', ['steps']);
-  for (const error of shapeFaults(to, 'MCF_STEPS_INVALID', steps, 'steps'))
-    faulty.add(error.path[0] === 'steps' ? Number(error.path[1] ?? -1) : -1);
-  if (!faulty.size) extensions(to, steps.extensions);
-  if (to.ctx.issues.length !== before && !faulty.size) faulty.add(-1);
-  return faulty;
+  shape(to, 'MCF_STEPS_INVALID', steps, 'steps');
+  return to.ctx.issues.length === before && extensions(to, steps.extensions);
 }
 
 // ------------------------------------------------------- figures: references, evaluation
@@ -588,7 +583,12 @@ export function questionCounts(to: Reporter, question: Data): void {
 }
 
 /** Stage 3: rules between the fields of a question. `before`: where its issues start. */
-export function questionShape(to: Reporter, question: Question, before: number): void {
+export function questionShape(
+  to: Reporter,
+  question: Question,
+  before: number,
+  faulty: boolean,
+): void {
   const invalid = (message: string, at: YamlPath) => report(to, QUESTION, message, at);
   if (question.type === 'expression') {
     question.variables?.forEach((variable, i) => {
@@ -619,7 +619,7 @@ export function questionShape(to: Reporter, question: Question, before: number):
   }
   // A stage that found a fault is the last one: drop the references that were checked with it.
   const own = to.ctx.issues.slice(before);
-  if (own.some((issue) => issue.code === QUESTION))
+  if (faulty || own.some((issue) => issue.code === QUESTION))
     to.ctx.issues.splice(
       before,
       own.length,

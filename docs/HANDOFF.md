@@ -4,7 +4,7 @@ State of branch `mcf-1.2-candidate`, package version `1.2.0-rc.1`, not published
 
 ## Done
 
-- MCF 1.2-rc.1: parser, schemas, evaluator, `downlevel`, conformance cases (`npm test`, 98 tests); follows mcf-spec `e7d70a7`,
+- MCF 1.2-rc.1: parser, schemas, evaluator, `downlevel`, conformance cases (`npm test`, 100 tests); follows mcf-spec `e7d70a7`,
   all 791 candidate cases.
 - Runtime for figures, worked examples, and question inputs (`src/interactive`), used by the static
   reader through `src/reader/runtime12.ts` and exported for other hosts. See `docs/figures.md`.

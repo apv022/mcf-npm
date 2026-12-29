@@ -274,6 +274,7 @@ const definitionName = (type: string) =>
 
 /** The rules of Section 14 that a schema cannot express, for the types of 1.1. */
 function questionRules(to: Reporter, question: Data): void {
+  const strict = !!to.ctx.v12;
   const invalid = (message: string, at?: YamlPath) =>
     report(to, 'MCF_QUESTION_FIELDS_INVALID', message, at);
   const unresolved = (message: string) =>
@@ -325,7 +326,12 @@ function questionRules(to: Reporter, question: Data): void {
     case 'ordering': {
       const answer = question.answer as string[];
       const items = ids('items');
-      if (answer.length !== items.length || answer.some((item) => !items.includes(item)))
+      // Beside repeated items only an unknown name is a fault of the answer itself.
+      const repeated = strict && new Set(items).size !== items.length;
+      if (
+        (!repeated && answer.length !== items.length) ||
+        answer.some((item) => !items.includes(item))
+      )
         unresolved('The answer must contain every item exactly once.');
       break;
     }
@@ -354,13 +360,16 @@ export function parseQuestion11(value: unknown, to: Reporter): Question | undefi
   const start = to.ctx.issues.length;
   to.ctx.v12?.questionCounts(to, data);
   const counted = to.ctx.issues.length === start;
-  if (!shape(to, 'MCF_QUESTION_FIELDS_INVALID', data, 'question', definition)) return;
+  const faults = shapeFaults(to, 'MCF_QUESTION_FIELDS_INVALID', data, 'question', definition);
+  // A wrong ID alone hides no other fault of shape from 1.2 on.
+  const wrongId = faults.length > 0 && faults.every((error) => error.path.join() === 'id');
+  if (faults.length && !(to.ctx.v12 && wrongId && data.id !== undefined && definition !== 'common'))
+    return;
   if (!extensions(to, data.extensions)) return;
   const before = to.ctx.issues.length;
-  if (counted) {
-    questionRules(to, data);
-    to.ctx.v12?.questionShape(to, data as unknown as Question, before);
-  }
+  questionRules(to, data);
+  to.ctx.v12?.questionShape(to, data as unknown as Question, before, wrongId || !counted);
+  if (wrongId) return;
   const text = ({ id, text, feedback }: TextItem) => ({ id, text, feedback });
   const question: Question = {
     ...(data as unknown as Question),

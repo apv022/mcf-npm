@@ -86,6 +86,22 @@ test('a steps check without an ID and with a number as its prompt', async () => 
   );
 });
 
+test('an optional extension that nobody knows leaves figures and steps in the lesson', async () => {
+  const extension = 'extensions: {org.example.x: {required: false, data: 1}}';
+  const root = await lesson(
+    fence(
+      'figure',
+      `{id: f, description: D, ${extension}, views: [{type: table, columns: [{label: c, expression: 1}], repeat: {index: i, from: 1, to: 1}}]}`,
+    ) + fence('steps', `{id: s, title: T, ${extension}, steps: [{id: a, content: C}]}`),
+  );
+  const result = await validatePackage(root);
+  assert.equal(result.valid, true);
+  assert.deepEqual(
+    (result.package as any).lesson.activities[0].blocks.map((block: any) => block.kind),
+    ['figure', 'steps'],
+  );
+});
+
 test('a missing image in rich content of a question hides its expressions', async () => {
   assert.deepEqual(
     await codes(
@@ -129,4 +145,26 @@ test('1.1 output: open fences, code that looks like MCF, and lost extensions', a
     'Read:\n\n```text\nopen\n```\n\n*Language:* c\n\n*Tests:*\n\n- input (empty); expected `  a `',
   );
   assert.equal(question.explanation, undefined);
+});
+
+test('one code for every independent fault of a question', async () => {
+  const cases: Array<[string, string[]]> = [
+    // Only the ID of the question itself has a code of its own.
+    [
+      '{id: q, type: multiple_choice, prompt: P, options: [{id: A 1, text: a}, {id: b, text: b}], answer: b}',
+      ['MCF_QUESTION_FIELDS_INVALID'],
+    ],
+    // A wrong ID hides no other fault of shape.
+    [
+      '{id: Q 1, type: matrix, prompt: P, answer: [[1, 2], [3]]}',
+      ['MCF_ID_INVALID', 'MCF_QUESTION_FIELDS_INVALID'],
+    ],
+    // The answer cannot be right while an item repeats.
+    [
+      '{id: q, type: ordering, prompt: P, items: [{id: a, text: a}, {id: b, text: b}, {id: a, text: c}], answer: [b, a]}',
+      ['MCF_QUESTION_DUPLICATE_ITEM_ID'],
+    ],
+  ];
+  for (const [text, expected] of cases)
+    assert.deepEqual((await codes(fence('question', text))).sort(), expected, text);
 });
