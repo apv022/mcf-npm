@@ -53,7 +53,8 @@ test('practice retries and assessment submission are distinct', async ({ page })
   await assessment.locator('[data-id="number"] input').fill('42');
   await assessment.locator('[data-id="words"] input').fill('mcf');
   await assessment.getByRole('button', { name: 'Submit assessment' }).click();
-  await expect(assessment.locator('.assessment-result')).toContainText('100%');
+  // The four points of the essay are available, and nobody has awarded them yet.
+  await expect(assessment.locator('.assessment-result')).toContainText('3/7 (43%)');
   await expect(assessment).not.toHaveClass(/complete/);
   await expect(assessment.locator('.assessment-result')).toContainText('Manual review pending');
   await expect(page.locator('[data-progress]').first()).toContainText('0%');

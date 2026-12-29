@@ -4,10 +4,11 @@ State of branch `mcf-1.2-candidate`, package version `1.2.0-rc.1`, not published
 
 ## Done
 
-- MCF 1.2-rc.1: parser, schemas, evaluator, `downlevel`, conformance cases (`npm test`, 92 tests).
+- MCF 1.2-rc.1: parser, schemas, evaluator, `downlevel`, conformance cases (`npm test`, 98 tests); follows mcf-spec `e7d70a7`,
+  all 791 candidate cases.
 - Runtime for figures, worked examples, and question inputs (`src/interactive`), used by the static
   reader through `src/reader/runtime12.ts` and exported for other hosts. See `docs/figures.md`.
-- Browser checks (`browser/figures`, 533 checks) on all 16 lessons of the showcase course. Slowest
+- Browser checks (`browser/figures`, 536 checks) on all 16 lessons of the showcase course. Slowest
   slider change: the surface, about 15 ms with layout; the median of all controls is about 3 ms.
 - The tarball was installed in a scratch project, type-checked with `bundler` and `nodenext`
   resolution, bundled with esbuild for the browser, and used to parse the showcase course, render a
@@ -22,6 +23,9 @@ State of branch `mcf-1.2-candidate`, package version `1.2.0-rc.1`, not published
 - `player12.js` is separate from `player.js`: older courses do not pay for the runtime.
 - A learner's change of a figure answers its `manipulative` question; a change by the host does not.
 - Names of marks take the colour of their mark, mixed with the ink for contrast.
+- One drawing of a figure may cost 20,000,000 operations (`DRAWING_OPERATIONS`, twice the least that
+  Section 35 asks for); beyond it the static form returns with the reason. YAML of 1.2 may nest 64 deep.
+- A question with points that a person must grade counts as available, and nothing passes before it.
 - `capabilities` claims no conformance class until every rule of a class is covered.
 
 ## Using it in hosted Theoria

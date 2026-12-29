@@ -379,6 +379,13 @@ function wireQuestion(
       persist();
     });
 }
+/** Points that a person must still award: they count as available, and nothing has passed yet. */
+const pendingPoints = (question: QuestionDefinition, response: unknown): boolean =>
+  (question.evaluation === 'manual' ||
+    (question.type === 'essay' && question.evaluation === undefined)) &&
+  question.points > 0 &&
+  (question.required || responseComplete(question, response));
+
 function submitAssessment(activity: ActivityDefinition, container: HTMLElement): void {
   const selected = selectedQuestions(activity),
     unmet = selected.filter((question) => {
@@ -398,6 +405,7 @@ function submitAssessment(activity: ActivityDefinition, container: HTMLElement):
   for (const question of selected) {
     const itemKey = key(activity, question),
       response = state.questions[itemKey]?.response;
+    if (pendingPoints(question, response)) possible += question.points;
     if (question.evaluation === 'manual' || question.evaluation === 'ungraded') {
       state.questions[itemKey] = {
         response,
@@ -440,11 +448,8 @@ function submitAssessment(activity: ActivityDefinition, container: HTMLElement):
       response,
     );
   }
-  const pendingManual = selected.some(
-    (question) =>
-      (question.evaluation === 'manual' ||
-        (question.type === 'essay' && question.evaluation !== 'completion')) &&
-      question.required,
+  const pendingManual = selected.some((question) =>
+    pendingPoints(question, state.questions[key(activity, question)]?.response),
   );
   const score = possible ? earned / possible : 0,
     passed =
@@ -489,7 +494,10 @@ function passed(
       !!result?.submitted && !result.pendingManual && result.possible > 0 && result.score >= needed
     );
   }
-  const scored = selectedQuestions(activity).filter(
+  const selected = selectedQuestions(activity);
+  if (selected.some((item) => pendingPoints(item, state.questions[key(activity, item)]?.response)))
+    return false;
+  const scored = selected.filter(
     (item) => (item.evaluation ?? 'automatic') === 'automatic' && item.points > 0,
   );
   const earned = scored.map((item) => state.questions[key(activity, item)]?.earned ?? 0);

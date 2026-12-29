@@ -17,6 +17,13 @@ Supports the 1.2-rc.1 candidate of MCF beside 1.0 and 1.1. The candidate can cha
 - `mcf downlevel` writes an MCF 1.1 package.
 - The static reader has dark colours and wide tables scroll on small screens.
 - Archives are read strictly.
+- Follows the corrected candidate (mcf-spec `e7d70a7`): limits on ticks and feedback
+  cases, faults of every sound part of a figure, missing files in rich content before
+  expressions, and the edges of 1.1 output.
+- A `repeat` with bounds beyond 2^53 no longer runs forever, and the work of drawing
+  a figure once is bounded.
+- Links to packaged SVG and HTML files download them instead of opening a page that
+  could run scripts. Points of pending questions count as available.
 
 ## 1.1.0
 

@@ -110,7 +110,8 @@ sets is used in both, so set it per theme.
 
 ## Limits
 
-- Limits on computation are those of Section 35 of the candidate (`limits.ts`).
+- Limits on computation are those of Section 35 of the candidate, and `DRAWING_OPERATIONS` for one
+  drawing (`limits.ts`). Work outside expressions counts through `Machine.charge`.
 - Right-to-left pages were not tested. Labels inside drawings are plain text with sub- and superscripts,
   as the specification says; there is no TeX in drawings.
 

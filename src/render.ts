@@ -86,7 +86,10 @@ export function rich(
     const url = /^(?:https?:|mailto:|#)/i.test(href)
       ? href
       : safeUrl(localUrl(href, lesson, course, resolveAsset));
-    return `<a href="${escape(url)}"${title ? ` title="${escape(title)}"` : ''}>${renderer.parser.parseInline(tokens)}</a>`;
+    // Opened as a page, a packaged SVG or HTML file could run scripts beside the course.
+    const active = !/^[a-z]+:|^#/i.test(href) || href.startsWith('asset:');
+    const save = active && /\.(?:svgz?|x?html?|xml)(?:[?#]|$)/i.test(url) ? ' download' : '';
+    return `<a href="${escape(url)}"${save}${title ? ` title="${escape(title)}"` : ''}>${renderer.parser.parseInline(tokens)}</a>`;
   };
   const tokens = marked.lexer(math.source, { async: false, gfm: true });
   // A dollar sign in code or in an attribute is text.
@@ -122,7 +125,7 @@ export function rich(
       audio: ['src', 'controls', 'preload'],
       video: ['src', 'controls', 'preload'],
       iframe: ['src', 'title', 'loading', 'referrerpolicy', 'allow', 'allowfullscreen'],
-      a: ['href', 'target', 'rel', 'class'],
+      a: ['href', 'target', 'rel', 'class', 'download'],
       code: ['class'],
       span: ['class', 'aria-hidden'],
       div: [
@@ -149,7 +152,9 @@ export function rich(
     katex.renderToString(tex, {
       displayMode,
       throwOnError: false,
+      // No links, files, or HTML attributes from a formula, and at most 1,000 expansions.
       trust: false,
+      maxExpand: 1000,
       output: 'htmlAndMathml',
     }),
   );

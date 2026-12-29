@@ -175,9 +175,27 @@ export async function host({ browser, folders, check }) {
     id: 'broken',
     observations: [{ id: 'end', label: 'End', expression: 'm*nothing' }],
   };
+  // Every expression stays within its own budget; together they take too long.
+  const heavy = {
+    id: 'heavy',
+    description: 'Level curves of a long sum.',
+    parameters: [{ id: 'n', label: 'Terms', minimum: 1, maximum: 5000, step: 1, value: 2 }],
+    views: [
+      {
+        type: 'plot',
+        x: { minimum: 0, maximum: 1 },
+        y: { minimum: 0, maximum: 1 },
+        marks: [
+          { type: 'contour', expression: 'sum(k, 1, n, sin(k*x*y))', levels: [0, 1] },
+          { type: 'line', x: 0.5, repeat: { index: 'i', from: 1e300, to: 1e300 } },
+        ],
+      },
+    ],
+    fallback: { text: 'The fallback of the long sum.' },
+  };
   const html = `<!doctype html><meta charset="utf-8"><title>Host</title>
 <link rel="stylesheet" href="/dist/interactive/figures.css"><link rel="stylesheet" href="/host.css">
-<div id="good"><p>Static text of the page.</p></div><div id="bad"><p>Static text that stays.</p></div><div id="empty"></div>
+<div id="good"><p>Static text of the page.</p></div><div id="bad"><p>Static text that stays.</p></div><div id="empty"></div><div id="heavy"></div><div id="heavier"></div>
 <script src="/dist/interactive/figures.js"></script><script src="/host.js"></script>
 <script type="module" src="/module.js"></script>`;
   const script = `
@@ -186,7 +204,12 @@ window.log = [];
 window.good = MCFFigures.mountFigure(document.getElementById('good'), figure, { parameters: { m: 0.5 } });
 good.onChange((state) => log.push(state));
 window.bad = MCFFigures.mountFigure(document.getElementById('bad'), ${JSON.stringify(broken)}, { onFailure: (reason) => log.push(reason) });
-window.empty = MCFFigures.mountFigure(document.getElementById('empty'), ${JSON.stringify(broken)});`;
+window.empty = MCFFigures.mountFigure(document.getElementById('empty'), ${JSON.stringify(broken)});
+const long = ${JSON.stringify(heavy)};
+window.heavy = MCFFigures.mountFigure(document.getElementById('heavy'), long);
+const start = performance.now();
+window.heavier = MCFFigures.mountFigure(document.getElementById('heavier'), long, { parameters: { n: 5000 } });
+window.took = performance.now() - start;`;
   const server = await serve(folders, {
     '/host.html': html,
     '/host.js': script,
@@ -249,6 +272,25 @@ window.empty = MCFFigures.mountFigure(document.getElementById('empty'), ${JSON.s
   check(
     'failure: an empty element gets a fallback',
     await page.locator('#empty .mcf-fallback', { hasText: 'A line.' }).isVisible(),
+  );
+  const work = await page.evaluate(() => ({
+    first: window.heavy.interactive,
+    large: window.heavier.interactive,
+    took: window.took,
+  }));
+  check('limit: a figure within the bound is drawn, also with a repeat of huge bounds', work.first);
+  check(
+    `limit: too much work for one drawing ends (${Math.round(work.took)} ms) in the fallback with the reason`,
+    !work.large &&
+      work.took < 5000 &&
+      (await page.locator('#heavier', { hasText: 'The fallback of the long sum.' }).isVisible()) &&
+      (await page.locator('#heavier .mcf-notice', { hasText: 'too much computation' }).isVisible()),
+  );
+  await page.evaluate(() => window.heavy.setParameters({ n: 5000 }));
+  await page.waitForTimeout(1500);
+  check(
+    'limit: the same after a change of a parameter',
+    await page.locator('#heavy .mcf-notice', { hasText: 'too much computation' }).isVisible(),
   );
   await page.evaluate(() => good.destroy());
   check(

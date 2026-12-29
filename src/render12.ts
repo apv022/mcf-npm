@@ -153,6 +153,7 @@ export function figureHtml(
   ${figure.title ? `<h3 class="mcf-figure-title">${inline(html(figure.title))}</h3>` : ''}
   <div class="mcf-figure-fallback">
     ${image ? `<img src="${escape(encoded(image))}" alt="${escape(figure.description)}">` : ''}
+    <p class="mcf-figure-description" id="${escape(anchor)}-description">${escape(figure.description)}</p>
     ${
       fallback?.table
         ? `<table><thead><tr>${fallback.table.columns.map((text) => `<th scope="col">${cell(text)}</th>`).join('')}</tr></thead><tbody>${fallback.table.rows
@@ -162,7 +163,6 @@ export function figureHtml(
     }
     ${fallback?.text ? html(fallback.text) : ''}
   </div>
-  <p class="mcf-figure-description" id="${escape(anchor)}-description">${escape(figure.description)}</p>
   ${figure.caption ? `<div class="mcf-figure-caption">${html(figure.caption)}</div>` : ''}
 </section>`;
 }
