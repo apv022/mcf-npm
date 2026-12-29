@@ -10,12 +10,13 @@ import process from 'node:process';
 import { parseArgs } from 'node:util';
 import { compile } from '../../dist/src/compiler.js';
 import { launch, serve, STRICT } from './harness.mjs';
+import { controls, questions, touch } from './interactions.mjs';
 import { survey } from './survey.mjs';
 
 const { values: options } = parseArgs({
   options: { only: { type: 'string' }, shots: { type: 'string' } },
 });
-const parts = { survey };
+const parts = { survey, controls, questions, touch };
 const chosen = options.only?.split(',') ?? Object.keys(parts);
 
 let passed = 0;

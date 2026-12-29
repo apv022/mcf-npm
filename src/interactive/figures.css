@@ -389,7 +389,8 @@
   stroke: var(--_accent);
   stroke-width: 4;
 }
-.mcf-ui .mcf-handle {
+.mcf-ui .mcf-handle,
+.mcf-ui .mcf-handle * {
   cursor: grab;
   outline: none;
   touch-action: none;

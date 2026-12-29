@@ -1349,6 +1349,14 @@ export class PlaneView implements View {
         preventScroll: true,
       });
     });
+    // `touch-action` of a part of a drawing is not honoured everywhere.
+    svg.addEventListener(
+      'touchstart',
+      (event) => {
+        if (drag(event) !== null) event.preventDefault();
+      },
+      { passive: false },
+    );
     svg.addEventListener('pointermove', (event) => {
       if (!active || event.pointerId !== active.pointer) return;
       const box = svg.getBoundingClientRect();
