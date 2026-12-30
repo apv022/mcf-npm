@@ -461,6 +461,7 @@ async function figureRules(to: Reporter, figure: FigureSource): Promise<KnownFig
     'The name',
     [],
   );
+  const repeated = !sound();
   unique(ids(figure.views), 'View ID', ['views']);
   figure.views.forEach((view, i) => {
     const at = ['views', i];
@@ -485,7 +486,17 @@ async function figureRules(to: Reporter, figure: FigureSource): Promise<KnownFig
   await richReferences(to, richOfFigure(figure));
   const rows = await figureData(to, figure);
   const program = new FigureProgram(figure, { rows });
-  const references = program.problems.filter((problem) => problem.code === UNRESOLVED);
+  // While a name is repeated, no definition is read, so an observation may name any of them.
+  const unread = new Set(
+    repeated ? figure.definitions?.filter((item) => !item.arguments).map((item) => item.id) : [],
+  );
+  const references = program.problems.filter(
+    ({ code, path }) =>
+      code === UNRESOLVED &&
+      !(
+        path[0] === 'observations' && unread.has(figure.observations![path[1] as number] as string)
+      ),
+  );
   if (references.length || !sound()) {
     for (const problem of references) report(to, problem.code, problem.message, problem.path);
     return { source: figure, sound: false };

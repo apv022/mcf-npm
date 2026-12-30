@@ -49,7 +49,10 @@ function keepYaml(text: string, value: unknown): string {
 // --------------------------------------------------------------------------- Markdown
 
 const plainText = (text: string) =>
-  text.replace(/\s+/gu, ' ').replace(/[\\`*_[\]<>$#|~&]/g, '\\$&');
+  text
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .replace(/[\\`*_[\]<>$#|~&]/g, '\\$&');
 const longestRun = (text: string) =>
   Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
 function codeSpan(text: string): string {

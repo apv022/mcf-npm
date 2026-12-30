@@ -4,8 +4,8 @@ State of branch `mcf-1.2-candidate`, package version `1.2.0-rc.1`, not published
 
 ## Done
 
-- MCF 1.2-rc.1: parser, schemas, evaluator, `downlevel`, conformance cases (`npm test`, 100 tests); follows mcf-spec `e7d70a7`,
-  all 791 candidate cases.
+- MCF 1.2-rc.1: parser, schemas, evaluator, `downlevel`, conformance cases (`npm test`, 100 tests); follows mcf-spec `ce1e649`,
+  every candidate case that applies to an implementation.
 - Runtime for figures, worked examples, and question inputs (`src/interactive`), used by the static
   reader through `src/reader/runtime12.ts` and exported for other hosts. See `docs/figures.md`.
 - Browser checks (`browser/figures`, 536 checks) on all 16 lessons of the showcase course. Slowest
@@ -42,9 +42,12 @@ pass the text in `datasets`. Mount after the static HTML is in the page, never o
 
 - Tested in Chromium only. Firefox, Safari, a real phone, and a screen reader are still to do.
 - Right-to-left pages are not tested.
-- The questions about the text of the candidate are with the specification work; the readings
-  taken are in the comments of the code they concern. If the candidate changes, run
+- The questions about the text of the candidate are settled as of `ce1e649`. If the candidate changes, run
   `scripts/sync-spec.mjs`, then `npm test`.
+- A repeated option ID hides a missing file in the same question; Section 37.1 puts both in one stage, and mcf-go,
+  mcf-python, and the reference checker report both. No case covers it.
+- Theoria (`feature/mcf-1.2`) vendors a tarball of `57a5360`. The commit after it changes two codes for faulty figures and
+  the spaces at the ends of plain text in `downlevel`; `figures.js` and `figures.css` have the same bytes.
 - KaTeX is 0.16; a low-severity advisory (GHSA-238p-pmpm-9mq7, prototype pollution and `trust`) covers
   versions up to 0.18.1. This package passes `trust: false`. Moving to 0.19 needs a look at all formulas.
 - `mcf-python` still has the 1.1 reader; `npm run sync:python-reader` copies only that one.

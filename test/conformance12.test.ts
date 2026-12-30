@@ -162,10 +162,19 @@ test('1.2 downlevel writer: valid 1.1 packages, the expected text, and the repor
       }
     if (!item.expected) continue;
     const expected = await validatePackage(path.join(spec, item.expected));
+    // Blank lines next to an MCF fence do not count.
+    const blocks = (text: string) =>
+      /<div data-mcf-/.test(text)
+        ? text.replace(/\n*(<div data-mcf-[^\n]*<\/div>)\n*/g, '\n$1\n').trim()
+        : text;
     const plain = (value: unknown) =>
       JSON.parse(
         JSON.stringify(value, (key, part) =>
-          ['root', 'diagnostics', 'sourceType'].includes(key) ? undefined : part,
+          ['root', 'diagnostics', 'sourceType'].includes(key)
+            ? undefined
+            : typeof part === 'string'
+              ? blocks(part)
+              : part,
         ),
       );
     assert.deepEqual(plain(result.package), plain(expected.package));
