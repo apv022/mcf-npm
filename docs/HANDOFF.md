@@ -48,6 +48,5 @@ pass the text in `datasets`. Mount after the static HTML is in the page, never o
   mcf-python, and the reference checker report both. No case covers it.
 - Theoria (`feature/mcf-1.2`) vendors a tarball of `57a5360`. The commit after it changes two codes for faulty figures and
   the spaces at the ends of plain text in `downlevel`; `figures.js` and `figures.css` have the same bytes.
-- KaTeX is 0.16; a low-severity advisory (GHSA-238p-pmpm-9mq7, prototype pollution and `trust`) covers
-  versions up to 0.18.1. This package passes `trust: false`. Moving to 0.19 needs a look at all formulas.
+- KaTeX 0.19.6 addresses GHSA-238p-pmpm-9mq7. The renderer still uses `trust: false`.
 - `mcf-python` still has the 1.1 reader; `npm run sync:python-reader` copies only that one.
